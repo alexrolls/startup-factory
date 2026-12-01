@@ -7,7 +7,7 @@
 #   launch-team.sh gate-team     <preset> <team> <featureId>     # launch only long-lived supervision/gate roles
 #   launch-team.sh preflight     <team> <featureId>              # verify adapter, workspace, UTC pin
 #   launch-team.sh doctor        [preset [team [featureId]]]    # defaults: full-stack doctor-check doctor-check
-#   launch-team.sh login         [claude|codex] [--share-macos-keychain]  # authenticate inside the dedicated agent home
+#   launch-team.sh login         [claude|codex|agy] [--share-macos-keychain]  # authenticate inside the dedicated agent home
 #   launch-team.sh start         <team> <featureId> <role>...
 #   launch-team.sh start-task    <team> <featureId> <role> <taskId> [attempt] [preset]
 #   launch-team.sh relaunch      <team> <featureId> <role> [preset]
@@ -1731,7 +1731,7 @@ lifecycle_stop_instance() { # team category instance expected-created-at [expect
   die "verified process group $team/$instance did not stop after identity-bound SIGKILL"
 }
 
-prepare_execution() { # workdir command role team feature preset kind task attempt [prompt] -> EXECUTION_ARGS
+prepare_execution() { # workdir template role team feature preset kind task attempt [prompt] -> EXECUTION_ARGS
   local workdir="$1" command="$2" role="$3" team="$4" feature="$5" preset="$6" kind="$7" task="$8" attempt="$9" prompt="${10:-}" command_profile="${11:-}"
   local instance category
   local -a worker_execution
@@ -1757,18 +1757,30 @@ prepare_execution() { # workdir command role team feature preset kind task attem
       "$AUTHORITY_PYTHON" -I -B "$SKILL_DIR/bin/sandbox-custody.py" client --deployment "$deployment" --request "$request")
   else
     prepare_agent_env "${@:1:7}"
-  if [ "$(read_key AGENT_SANDBOX_ENFORCED)" = true ]; then
-    # Re-run the complete trust check immediately before every enforced
-    # execution. The initial configuration check is not a durable authority
-    # binding if the configured path changes before argv construction.
-    validate_sandbox_runner_config
-    worker_execution=(
-      "$AGENT_SANDBOX_RUNNER_PATH" --workdir "$workdir" --
-      /usr/bin/env "${AGENT_ENV_ARGS[@]}" /bin/bash -c "$command"
-    )
-  else
-    worker_execution=(/usr/bin/env "${AGENT_ENV_ARGS[@]}" /bin/bash -c "$command")
-  fi
+    if [ -n "$prompt" ]; then
+      local swarm=""
+      if [[ "$command" == *agy* ]]; then
+        swarm="$(python3 "$SKILL_DIR/bin/antigravity-swarm.py" render -- \
+          "$command" "$AUTHORITY_PYTHON" "$kind" "$prompt")" || die "invalid Gemini Swarm command for '$role'"
+      fi
+      if [ -n "$swarm" ]; then
+        command="$swarm"
+      else
+        command="${command//\{prompt_file\}/$prompt}"
+      fi
+    fi
+    if [ "$(read_key AGENT_SANDBOX_ENFORCED)" = true ]; then
+      # Re-run the complete trust check immediately before every enforced
+      # execution. The initial configuration check is not a durable authority
+      # binding if the configured path changes before argv construction.
+      validate_sandbox_runner_config
+      worker_execution=(
+        "$AGENT_SANDBOX_RUNNER_PATH" --workdir "$workdir" --
+        /usr/bin/env "${AGENT_ENV_ARGS[@]}" /bin/bash -c "$command"
+      )
+    else
+      worker_execution=(/usr/bin/env "${AGENT_ENV_ARGS[@]}" /bin/bash -c "$command")
+    fi
   fi
   if { [ "$kind" = gate ] || [ "$kind" = task ]; } && [ "$PUBLICATION_AUTHORITY_ENABLED" = true ]; then
     if [ "$kind" = gate ]; then
@@ -2563,7 +2575,8 @@ if process.returncode != 0:
     )):
         print("The agent CLI is not signed in inside AGENT_SANDBOX_HOME=%s." % (sandbox_home or "<unset>"))
         print("Sign in using the dedicated agent home; a login in your normal home does not cover it.")
-        login_cli = "codex" if re.search(r"(?:^|[ /])codex(?:[ .]|$)", command_template) else "claude"
+        login_cli = next((cli for cli in ("agy", "codex") if re.search(
+            r"(?:^|[ /])" + cli + r"(?:[ .\x22\x27]|$)", command_template)), "claude")
         print("Next: %s login %s" % (shlex.quote(launcher), login_cli))
     raise SystemExit(1)
 response = output or ""
@@ -2587,7 +2600,7 @@ PY
 
 doctor() { # doctor <preset> <team> <featureId>
   local preset="$1" team="$2" fid="$3"
-  local roster role key cmd_tpl digest seen=" " token timeout dir preflight_dir prompt cmd
+  local roster role key cmd_tpl digest seen=" " token timeout dir preflight_dir prompt
   local security_role verified_commands=0 covered_roles=0
   [ -n "$DOCTOR_RESULT_WORKSPACE" ] || doctor_result_begin "$preset" "$team" "$fid"
   [ "$LIFECYCLE_ENABLED" = true ] \
@@ -2633,8 +2646,7 @@ doctor() { # doctor <preset> <team> <featureId>
     digest="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$cmd_tpl")"
     case "$seen" in *" $digest "*) continue ;; esac
     seen="$seen$digest "
-    cmd="${cmd_tpl//\{prompt_file\}/$prompt}"
-    prepare_execution "$REPO_ROOT" "$cmd" "$role" "$team" "$fid" "$preset" doctor - 0 "$prompt"
+    prepare_execution "$REPO_ROOT" "$cmd_tpl" "$role" "$team" "$fid" "$preset" doctor - 0 "$prompt"
     run_doctor_execution "role $role" "$token" "$timeout" "$cmd_tpl"
     verified_commands=$((verified_commands + 1))
     DOCTOR_VERIFIED_COMMANDS="$verified_commands"
@@ -2655,8 +2667,7 @@ doctor() { # doctor <preset> <team> <featureId>
     else
       role="$(printf '%s' "$key" | tr 'A-Z_' 'a-z-' | sed 's/-cmd$//')"
     fi
-    cmd="${cmd_tpl//\{prompt_file\}/$prompt}"
-    prepare_execution "$REPO_ROOT" "$cmd" "$role" "$team" "$fid" "$preset" doctor - 0 "$prompt" "$doctor_profile"
+    prepare_execution "$REPO_ROOT" "$cmd_tpl" "$role" "$team" "$fid" "$preset" doctor - 0 "$prompt" "$doctor_profile"
     run_doctor_execution "$key override" "$token" "$timeout" "$cmd_tpl"
     verified_commands=$((verified_commands + 1))
     DOCTOR_VERIFIED_COMMANDS="$verified_commands"
@@ -2667,27 +2678,27 @@ doctor() { # doctor <preset> <team> <featureId>
   echo "doctor OK: $verified_commands distinct command(s) verified, covering $covered_roles enabled roster role(s), under the real agent environment"
 }
 
-login() { # login [claude|codex] [--share-macos-keychain]
+login() { # login [claude|codex|agy] [--share-macos-keychain]
   [ "$(read_key AGENT_EXECUTION_BACKEND)" != docker-sandboxes ] \
     || die "Docker model credentials must be provisioned through the enrolled scoped credential broker; host CLI/keychain login is not a Docker job"
   local cli=claude selected=false share=false argument key configured executable interpreter prepared
   local -a preparation login_argv
   for argument in "$@"; do
     case "$argument" in
-      claude|codex)
-        [ "$selected" = false ] || die "usage: login [claude|codex] [--share-macos-keychain]"
+      claude|codex|agy)
+        [ "$selected" = false ] || die "usage: login [claude|codex|agy] [--share-macos-keychain]"
         cli="$argument"; selected=true
         ;;
       --share-macos-keychain)
         [ "$share" = false ] || die "duplicate --share-macos-keychain flag"
         share=true
         ;;
-      *) die "usage: login [claude|codex] [--share-macos-keychain]" ;;
+      *) die "usage: login [claude|codex|agy] [--share-macos-keychain]" ;;
     esac
   done
   [ -n "$AGENT_SANDBOX_HOME_PATH" ] \
     || die "login requires AGENT_SANDBOX_HOME; run bin/setup-machine.sh first"
-  case "$cli" in claude) key=CLAUDE_CLI_PATH ;; codex) key=CODEX_CLI_PATH ;; esac
+  case "$cli" in claude) key=CLAUDE_CLI_PATH ;; codex) key=CODEX_CLI_PATH ;; agy) key=AGY_CLI_PATH ;; esac
   configured="$(read_key "$key")"
   interpreter="$(read_key "${key%_PATH}_INTERPRETER_PATH")"
   if [ -z "$configured" ]; then
@@ -2704,6 +2715,7 @@ login() { # login [claude|codex] [--share-macos-keychain]
   case "$cli" in
     claude) login_argv=("$executable" auth login) ;;
     codex) login_argv=("$executable" login) ;;
+    agy) login_argv=("$executable") ;;
   esac
   [ -z "$interpreter" ] || login_argv=("$interpreter" "${login_argv[@]}")
   prepare_agent_env login machine-setup machine-setup full-stack setup - 0
@@ -3297,7 +3309,6 @@ launch_one() { # launch_one <team> <featureId> <role> [preset] [assigned-task] [
   [ -n "$cmd_tpl" ] || die "no command for role '$role' ($key absent and TEAM_DEFAULT_CMD is null)"
   local runtime; runtime="$(classify_command_runtime "$cmd_tpl")"
   local prompt; prompt="$(compose_prompt "$team" "$fid" "$role" "$preset" "$runtime")" || return $?
-  local cmd="${cmd_tpl//\{prompt_file\}/$prompt}"
   local dir pidfile logfile env_cmd rc quoted_workdir quoted_marker existing_role_record existing_role_state existing_role_created
   dir="$(teamroot "$team")" || die "unsafe team workspace"
   pidfile="$(team_path "$dir" "pids/$role.pid")" || die "unsafe role pid path"
@@ -3343,7 +3354,7 @@ print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else
   if [ "$PUBLICATION_AUTHORITY_ENABLED" = true ]; then
     mint_outbox_capability "$role" "$team" "$fid" gate - 0 "gate:$role" "$dir"
   fi
-  prepare_execution "$REPO_ROOT" "$cmd" "$role" "$team" "$fid" "$preset" gate "$assigned_task" "$assigned_attempt" "$prompt"
+  prepare_execution "$REPO_ROOT" "$cmd_tpl" "$role" "$team" "$fid" "$preset" gate "$assigned_task" "$assigned_attempt" "$prompt"
   write_starting_heartbeat "$dir" "$role" "$assigned_task"
 
   if [ "${TEAM_RUNNER:-auto}" != "background" ] && [ -n "$TMUX_BIN" ]; then
@@ -3645,12 +3656,11 @@ launch_task() { # team feature role task attempt [preset] [broker-restart contro
   local prompt; prompt="$(compose_task_prompt \
     "$team" "$fid" "$role" "$task" "$attempt" "$preset" launch \
     "$lineage_authority" "$restart_control_id" "$restart_generation" "$restart_reason")" || return $?
-  local execution profile task_cmd_key cmd_tpl
+  local profile cmd_tpl
   execution="$(team_path "$dir" "executions/$(task_key "$task").json")" || die "unsafe execution path"
   profile="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["modelProfile"])' "$execution")"
   cmd_tpl="$(task_command_template "$role" "$profile")"
   [ -n "$cmd_tpl" ] || die "no command for task role '$role' or model profile '$profile'"
-  local cmd="${cmd_tpl//\{prompt_file\}/$prompt}"
   local instance; instance="$(task_instance "$role" "$task" "$attempt")"
   local pidfile logfile pids_tasks env_cmd rc quoted_workdir quoted_marker
   pidfile="$(team_path "$dir" "pids/tasks/$instance.pid")" || die "unsafe task pid path"
@@ -3699,7 +3709,7 @@ launch_task() { # team feature role task attempt [preset] [broker-restart contro
   if [ "$PUBLICATION_AUTHORITY_ENABLED" = true ]; then
     mint_outbox_capability "$role" "$team" "$fid" task "$task" "$attempt" "$instance" "$dir"
   fi
-  prepare_execution "$wt" "$cmd" "$role" "$team" "$fid" "$preset" task "$task" "$attempt" "$prompt"
+  prepare_execution "$wt" "$cmd_tpl" "$role" "$team" "$fid" "$preset" task "$task" "$attempt" "$prompt"
 
   if [ "${TEAM_RUNNER:-auto}" != "background" ] && [ -n "$TMUX_BIN" ]; then
     env_cmd="$(execution_shell_command)"

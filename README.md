@@ -402,7 +402,7 @@ TEAM_LEAD_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdit
 PRINCIPAL_ARCHITECT_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdits"
 SCEPTICAL_ARCHITECT_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
 BACKEND_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
-REVIEWER_CMD="gemini --yolo \"$(cat '{prompt_file}')\""
+REVIEWER_CMD="agy --model gemini-4-hydrogen-medium {prompt_file}"
 TEAM_DEFAULT_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdits"
 ```
 
@@ -412,7 +412,8 @@ Command templates for common CLIs:
 |---|---|
 | Claude Code | `claude -p "$(cat '{prompt_file}')" --permission-mode acceptEdits` |
 | Codex CLI | `codex exec --approve-for-me "$(cat '{prompt_file}')"` |
-| Gemini CLI | `gemini --yolo "$(cat '{prompt_file}')"` |
+| Gemini via Antigravity | `agy --model gemini-4-hydrogen-medium {prompt_file}` |
+| Legacy Gemini CLI | `gemini --yolo "$(cat '{prompt_file}')"` |
 | DeepSeek Harness | `dsh --profile headless "$(cat '{prompt_file}')"` |
 | Any file-reading CLI | `yourcli --prompt-file {prompt_file}` |
 
@@ -421,6 +422,31 @@ Command resolution per role: an explicit `<ROLE>_CMD` value is used; `<ROLE>_CMD
 > ⚠️ **Safety:** these templates use unattended execution modes (`acceptEdits`, `--approve-for-me`, `--yolo`). Codex keeps its workspace-write sandbox and routes approval requests through automatic review. Workers may commit untrusted checkpoints only to task branches; only the integrator writes the feature branch. Every implementer is isolated in its own git worktree — but still run teams on a branch you can throw away, and review the tracker before merging to your main branch.
 
 The contract is intentionally thin: provide the prompt, let the agent read and edit files within its assigned boundary, capture the result, and trust the exit status. Adding another compatible CLI should not require rewriting the orchestration core.
+
+#### Gemini Swarm and Orchestrator
+
+To migrate a Gemini role, replace its legacy `gemini` command with an `agy`
+template as shown above. Startup Factory launches Google's native `/swarm`
+headlessly for that assignment. Startup Factory owns task claims, worktrees,
+independent review, and integration. [Google's Swarm guide](https://antigravity.google/docs/swarm)
+
+Use `agy --model gemini-pro-orchestrator-neon {prompt_file}` to select
+Orchestrator (Neon). It pairs a Gemini planner with the faster Gemini 4
+Hydrogen executor by default. Run `agy models` to check which models and
+Orchestrator variants your account offers. [Google's model guide](https://antigravity.google/docs/models)
+
+Use Antigravity CLI 1.5.21 or later. Run the integration on the native host or with
+Startup Factory's protected runner. Enrolled Docker Sandboxes currently
+support OpenAI through their scoped model credential broker.
+[Antigravity CLI setup](https://antigravity.google/docs/getting-started?tab=cli)
+
+After configuring the role, run `bin/setup-machine.sh --skip-doctor` and
+`bin/launch-team.sh login agy` to sign in inside `AGENT_SANDBOX_HOME`.
+On macOS, pass `--share-macos-keychain` to the login command if Antigravity
+needs access to your login keychain. Grant the scoped CLI permissions that
+the role needs and run `bin/launch-team.sh doctor <preset> <team> <featureId>`
+to check the configured model and authentication with a non-mutating prompt.
+[Google's headless CLI guide](https://antigravity.google/docs/cli/headless/)
 
 ### Requirements and specification planning
 

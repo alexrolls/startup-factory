@@ -124,6 +124,15 @@ class MachineSetupTest(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse(self.provision().config_changed)
 
+    def test_pins_antigravity_role_template_and_login_executable(self):
+        agy = self.cli("agy")
+        self.team.write_text(self.original + 'BACKEND_CMD="agy --model gemini-pro-orchestrator-neon {prompt_file}"\n')
+        self.provision()
+        values = self.values()
+        self.assertEqual(value_for(values, "AGY_CLI_PATH"), str(agy))
+        self.assertEqual(value_for(values, "BACKEND_CMD"), f"{agy} --model gemini-pro-orchestrator-neon {{prompt_file}}")
+        self.assertFalse(self.provision().config_changed)
+
     def test_cli_symlink_keeps_stable_entrypoint_across_upgrade(self):
         target_directory = self.root / "CLI files"
         target_directory.mkdir(mode=0o700)

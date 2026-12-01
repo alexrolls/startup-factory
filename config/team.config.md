@@ -73,7 +73,7 @@ INTEGRATOR_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdi
 BACKEND_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
 FRONTEND_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
 QA_CMD=null
-REVIEWER_CMD="gemini --yolo \"$(cat '{prompt_file}')\""
+REVIEWER_CMD="agy --model gemini-4-hydrogen-medium {prompt_file}"
 TEAM_DEFAULT_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdits"
 TASK_FAST_CMD=null               # Optional task-level override for explicit or auto-detected
                                  # low-risk documentation/format/test/config tasks
@@ -83,7 +83,7 @@ TASK_STRONG_CMD=null             # Optional override for security/schema/concurr
 
 > Mixing LLMs is the design intent — e.g. Claude for team-lead/principal-architect,
 > Codex for the sceptical-architect, Senior Security Engineer, and implementers,
-> Gemini or DeepSeek Harness (`dsh --profile headless "$(cat '{prompt_file}')"`)
+> Gemini through Antigravity or DeepSeek Harness (`dsh --profile headless "$(cat '{prompt_file}')"`)
 > for optional review diversity.
 > Use a different model family or provider for the two architect roles when
 > possible; role separation without model diversity reduces authority bias but
@@ -106,6 +106,27 @@ TASK_STRONG_CMD=null             # Optional override for security/schema/concurr
 > Pin that specialist with `SENIOR_LLM_ENGINEER_CMD`; its backend, product, QA,
 > architecture, and security peers follow the same concrete-role key rule.
 
+### Gemini via Antigravity
+
+Set a Gemini role command to `agy --model gemini-4-hydrogen-medium {prompt_file}`
+or choose Orchestrator (Neon) with
+`agy --model gemini-pro-orchestrator-neon {prompt_file}`. Startup Factory supplies
+the headless prompt and runs Google's `/swarm` within the assigned role. Doctor
+uses a plain authentication prompt. [Swarm docs](https://antigravity.google/docs/swarm)
+[Model selection](https://antigravity.google/docs/models)
+
+Use Antigravity CLI 1.5.21 or later on the native host or protected runner.
+Enrolled Docker Sandboxes currently support OpenAI credentials.
+
+Run `bin/setup-machine.sh --skip-doctor` to resolve `agy`, then
+`bin/launch-team.sh login agy` to sign in inside `AGENT_SANDBOX_HOME`. Pass
+`--share-macos-keychain` to the login command if Antigravity needs access to your
+macOS login keychain. Use `agy models` under that account to choose an available
+model, and grant the role's tools scoped permissions in
+`~/.gemini/antigravity-cli/settings.json` inside the dedicated agent home.
+Use canonical paths for task packets, reports, and heartbeats outside the
+task worktree. [Google's CLI permission rules](https://antigravity.google/docs/permissions)
+
 ## Coordination
 
 ```
@@ -121,10 +142,11 @@ AGENT_SANDBOX_HOME=null          # Optional absolute mode-0700 directory outside
                                  # agent commands. The launcher passes it as HOME without inheriting
                                  # the operator's ambient home. Keep null when CLIs do not need HOME.
                                  # Run bin/setup-machine.sh to provision it, then
-                                 # bin/launch-team.sh login claude (or codex) to sign in here.
+                                 # bin/launch-team.sh login claude (or codex or agy) to sign in here.
                                  # Native/protected-runner only; Docker credentials use its deployment.
 CLAUDE_CLI_PATH=null             # Optional absolute login executable; discovered by setup-machine.sh.
 CODEX_CLI_PATH=null              # Optional absolute login executable; discovered by setup-machine.sh.
+AGY_CLI_PATH=null                # Optional absolute Antigravity login executable; discovered by setup-machine.sh.
 DOCTOR_TIMEOUT_SECONDS=60        # Per distinct configured command. team/gate-team runs one
                                  # non-mutating prompt/auth round trip before launching any role.
 POLL_INTERVAL_SECONDS=120        # Fallback only; local runtime events wake dispatch within ~1s

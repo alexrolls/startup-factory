@@ -700,6 +700,28 @@ cat > gemini <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
+cat > agy <<'EOF'
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+if args == ["--settings", '{"disableSlashCommands":false}', "--version"]:
+    print("1.5.21")
+    raise SystemExit
+role = os.environ["STARTUP_FACTORY_ROLE"]
+kind = os.environ["STARTUP_FACTORY_EXECUTION_KIND"]
+destination = Path(__file__).resolve().with_name(f"agy-{kind}-{role}.json")
+temporary = destination.with_suffix(".tmp")
+temporary.write_text(json.dumps({"args": args, "cwd": str(Path.cwd())}), encoding="utf-8")
+temporary.replace(destination)
+if kind == "doctor":
+    prompt = args[args.index("--print") + 1]
+    assert prompt.startswith("This is a non-mutating agent CLI startup and authentication check.")
+    print(prompt.splitlines()[-1])
+EOF
 cat > custom-wrapper <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -708,7 +730,7 @@ cat > dsh <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
-chmod +x claude codex gemini custom-wrapper dsh
+chmod +x claude codex gemini agy custom-wrapper dsh
 
 sed_i 's|^FRONTEND_CMD=.*|FRONTEND_CMD="./claude {prompt_file}"|' "$CFG_SANDBOX"
 unmarked_harness_prompt="$("$LAUNCH" compose native-harness FEAT-NATIVE-HARNESS frontend)"
@@ -738,6 +760,37 @@ if grep -q "Claude + obra/superpowers planning" "$gemini_prompt"; then
 else
   echo "ok: Gemini CLI command excludes Superpowers planning instructions"
 fi
+
+set_config_line FRONTEND_CMD '"./agy --model gemini-4-hydrogen-medium {prompt_file}"'
+TEAM_RUNNER=background "$LAUNCH" start gemini-swarm FEAT-GEMINI-SWARM frontend backend
+for i in $(seq 1 100); do
+  [ -f agy-gate-frontend.json ] && grep -q 'FEAT-GEMINI-SWARM' backend-received.txt && break
+  sleep 0.1
+done
+check "Gemini frontend runs a native Swarm with its composed prompt path" \
+  python3 - .teamwork/gemini-swarm/prompts/frontend.md agy-gate-frontend.json <<'PY'
+import json
+from pathlib import Path
+import sys
+
+prompt_file, args_file = map(Path, sys.argv[1:])
+args = json.loads(args_file.read_text(encoding="utf-8"))["args"]
+assert len(args) == 10
+options = dict(zip(args[::2], args[1::2]))
+assert options["--model"] == "gemini-4-hydrogen-medium"
+assert options["--mode"] == "accept-edits"
+assert options["--output-format"] == "text"
+assert json.loads(options["--settings"])["disableSlashCommands"] is False
+prompt = options["--print"]
+assert prompt.startswith("/swarm ")
+assert str(prompt_file.resolve()) in prompt
+original = prompt_file.read_text(encoding="utf-8")
+assert "Your role: frontend" in original and "FEAT-GEMINI-SWARM" in original
+assert original not in prompt
+PY
+check "Non-Gemini backend in the same team receives its usual role prompt" \
+  cmp .teamwork/gemini-swarm/prompts/backend.md backend-received.txt
+check "Non-Gemini backend did not invoke Antigravity" test ! -e agy-gate-backend.json
 
 # Shipped-shape outer-quoted template with an escaped interior prompt substitution.
 set_config_line FRONTEND_CMD '"./dsh --profile headless \"$(cat '"'"'{prompt_file}'"'"')\""'
@@ -1043,6 +1096,11 @@ doctor_out="$("$LAUNCH" doctor full-stack doctor-team FEAT-DOCTOR)"
 printf '%s' "$doctor_out" | grep -Eq "2 distinct command\(s\) verified, covering 6 enabled roster role\(s\)" \
   && echo "ok: doctor reports verified commands and covered roles accurately" \
   || { echo "FAIL: doctor did not complete: $doctor_out"; FAILURES=$((FAILURES+1)); }
+set_config_line SENIOR_QA_ENGINEER_CMD '"./agy --model gemini-pro-orchestrator-neon {prompt_file}"'
+check "Gemini Orchestrator passes doctor with a plain authentication prompt" \
+  "$LAUNCH" doctor full-stack doctor-gemini FEAT-DOCTOR
+check "Doctor preserves the configured Gemini Orchestrator model" \
+  grep -Fq '"gemini-pro-orchestrator-neon"' agy-doctor-senior-qa-engineer.json
 sed_i 's|^SENIOR_QA_ENGINEER_CMD=.*|SENIOR_QA_ENGINEER_CMD="false"|' .claude/skills/pm/config/team.config.md
 if doctor_out="$("$LAUNCH" doctor full-stack doctor-fail FEAT-DOCTOR 2>&1)"; then
   echo "FAIL: doctor accepted a configured command that could not complete the round trip"; FAILURES=$((FAILURES+1))
@@ -1239,14 +1297,24 @@ Exercise setup and generation reuse.
 **Assignee:** backend
 
 Exercise rollback after setup failure.
+
+## 4 Route the strong task profile through Gemini Swarm [Active]
+
+**Assignee:** backend
+
+model-profile: strong
+
+Exercise a profile override in the protected task worktree.
 EOF
 WORKTREE_FID=worktree-feature.md
 T42_TASK="$WORKTREE_FID#1"
 T77_TASK="$WORKTREE_FID#2"
 T78_TASK="$WORKTREE_FID#3"
+SWARM_TASK="$WORKTREE_FID#4"
 prepare_task_claim test-feature "$WORKTREE_FID" "$T42_TASK" backend 1
 prepare_task_claim test-feature "$WORKTREE_FID" "$T77_TASK" backend 1
 prepare_task_claim test-feature "$WORKTREE_FID" "$T78_TASK" backend 1
+prepare_task_claim test-feature "$WORKTREE_FID" "$SWARM_TASK" backend 1
 
 cat > missing-worktree-feature.md <<'EOF'
 # Missing branch fixture [Active]
@@ -1281,6 +1349,36 @@ check "worktree branch"   git -C "$T42_WT" rev-parse --abbrev-ref HEAD
 git worktree remove "$T42_WT"
 "$LAUNCH" worktree test-feature "$WORKTREE_FID" backend "$T42_TASK"
 check "worktree re-add with existing branch" test -d "$T42_WT"
+
+# Task profiles select a model independently of the base role command.
+SWARM_TASK_KEY="$(python3 .claude/skills/pm/bin/runtime-state.py key "$SWARM_TASK")"
+SWARM_TASK_WORKTREE=".teamwork/test-feature/worktrees/backend#1-$SWARM_TASK_KEY"
+cp "$CFG_SANDBOX" "$TMP/team.config.before-swarm-task"
+set_config_line TASK_STRONG_CMD "\"$PWD/agy --model gemini-pro-orchestrator-neon {prompt_file}\""
+TEAM_RUNNER=background "$LAUNCH" start-task test-feature "$WORKTREE_FID" backend "$SWARM_TASK" 1
+cp "$TMP/team.config.before-swarm-task" "$CFG_SANDBOX"
+for i in $(seq 1 100); do
+  [ -f agy-task-backend.json ] && break
+  sleep 0.1
+done
+check "Task profile runs Gemini Orchestrator with the complete task prompt in its worktree" \
+  python3 - ".teamwork/test-feature/prompts/tasks/backend--$SWARM_TASK_KEY--a1.md" \
+    "$SWARM_TASK_WORKTREE" agy-task-backend.json <<'PY'
+import json
+from pathlib import Path
+import sys
+
+prompt_file, worktree, args_file = map(Path, sys.argv[1:])
+invocation = json.loads(args_file.read_text(encoding="utf-8"))
+assert invocation["cwd"] == str(worktree.resolve())
+args = invocation["args"]
+options = dict(zip(args[::2], args[1::2]))
+assert options["--model"] == "gemini-pro-orchestrator-neon"
+prompt = options["--print"]
+assert prompt.startswith("/swarm ")
+assert "Role: backend" in prompt
+assert prompt.endswith(prompt_file.read_text(encoding="utf-8"))
+PY
 
 # -- worktree provisioning: WORKTREE_SETUP runs once, fail-loud -----------------
 CFG_WT=.claude/skills/pm/config/team.config.md
