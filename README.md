@@ -39,7 +39,7 @@ Startup Factory does not replace your coding agent, repository, project-manageme
 - [Bring your own agents, tracker, and stack](#bring-your-own-agents-tracker-and-stack)
 - [Choose how much autonomy you want](#choose-how-much-autonomy-you-want)
 - [Safety is part of the architecture](#safety-is-part-of-the-architecture)
-- [What's new](#whats-new-in-040)
+- [What's new](#whats-new-in-050)
 - [Documentation](#documentation)
 - [Project status](#project-status)
 - [Contributing](#contributing)
@@ -402,7 +402,7 @@ TEAM_LEAD_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdit
 PRINCIPAL_ARCHITECT_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdits"
 SCEPTICAL_ARCHITECT_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
 BACKEND_CMD="codex exec --approve-for-me \"$(cat '{prompt_file}')\""
-REVIEWER_CMD="gemini --yolo \"$(cat '{prompt_file}')\""
+REVIEWER_CMD="agy --model gemini-4-hydrogen-medium {prompt_file}"
 TEAM_DEFAULT_CMD="claude -p \"$(cat '{prompt_file}')\" --permission-mode acceptEdits"
 ```
 
@@ -412,7 +412,8 @@ Command templates for common CLIs:
 |---|---|
 | Claude Code | `claude -p "$(cat '{prompt_file}')" --permission-mode acceptEdits` |
 | Codex CLI | `codex exec --approve-for-me "$(cat '{prompt_file}')"` |
-| Gemini CLI | `gemini --yolo "$(cat '{prompt_file}')"` |
+| Gemini via Antigravity | `agy --model gemini-4-hydrogen-medium {prompt_file}` |
+| Legacy Gemini CLI | `gemini --yolo "$(cat '{prompt_file}')"` |
 | DeepSeek Harness | `dsh --profile headless "$(cat '{prompt_file}')"` |
 | Any file-reading CLI | `yourcli --prompt-file {prompt_file}` |
 
@@ -421,6 +422,53 @@ Command resolution per role: an explicit `<ROLE>_CMD` value is used; `<ROLE>_CMD
 > ⚠️ **Safety:** these templates use unattended execution modes (`acceptEdits`, `--approve-for-me`, `--yolo`). Codex keeps its workspace-write sandbox and routes approval requests through automatic review. Workers may commit untrusted checkpoints only to task branches; only the integrator writes the feature branch. Every implementer is isolated in its own git worktree — but still run teams on a branch you can throw away, and review the tracker before merging to your main branch.
 
 The contract is intentionally thin: provide the prompt, let the agent read and edit files within its assigned boundary, capture the result, and trust the exit status. Adding another compatible CLI should not require rewriting the orchestration core.
+
+#### Gemini Swarm and Orchestrator
+
+Startup Factory runs Google's native `/swarm` headlessly for each assignment
+configured with an `agy` role command. Antigravity coordinates the workers
+inside that assignment. Startup Factory owns task claims, worktrees,
+independent review, and integration.
+[Google's Swarm guide](https://antigravity.google/docs/swarm)
+
+Install Antigravity CLI 1.5.21 or later. Run it on the native host or through
+Startup Factory's protected runner. Enrolled Docker Sandboxes currently
+support OpenAI through their scoped model credential broker.
+[Antigravity CLI setup](https://antigravity.google/docs/getting-started?tab=cli)
+
+After updating Startup Factory to 0.5.0, open `config/team.config.md` inside
+your installed skill. When replacing a legacy `gemini` command, keep its role
+key, such as `REVIEWER_CMD`, and change the value. For the `full-stack`
+implementer, set this key:
+
+```text
+SENIOR_FULL_STACK_ENGINEER_CMD="agy --model gemini-4-hydrogen-medium {prompt_file}"
+```
+
+For the same role with Orchestrator (Neon), use this line instead. It pairs
+a Gemini 4 Neon planner with a Gemini 4 Hydrogen executor by default.
+Run `agy models` to see which model IDs your account offers.
+[Google's model guide](https://antigravity.google/docs/models)
+
+```text
+SENIOR_FULL_STACK_ENGINEER_CMD="agy --model gemini-pro-orchestrator-neon {prompt_file}"
+```
+
+From your project root, run the following, using the path for your installation:
+
+```bash
+sf_skill=.claude/skills/startup-factory  # For Codex, use .agents/skills/startup-factory
+bash "$sf_skill/bin/setup-machine.sh" --skip-doctor
+bash "$sf_skill/bin/launch-team.sh" login agy
+bash "$sf_skill/bin/launch-team.sh" doctor full-stack
+```
+
+In the Antigravity sign-in flow, choose your Google account. This uses cached
+Antigravity credentials in the dedicated agent environment and requires no API
+key. On macOS, add `--share-macos-keychain` to the login command if Antigravity
+needs access to your login keychain. Configure scoped CLI permissions for the
+role's tools. Doctor uses a non-mutating prompt to verify the selected model and
+credentials. [Google's headless CLI guide](https://antigravity.google/docs/cli/headless/)
 
 ### Requirements and specification planning
 
@@ -541,6 +589,15 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/automation.md`](reference/automation.md)
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
+
+## What's new in 0.5.0
+
+- **Gemini Swarm:** Antigravity runs native `/swarm` for Gemini assignments.
+  Choose a Gemini model or an Orchestrator model that pairs a planner with a
+  faster executor.
+- **Dedicated Antigravity sign-in:** Machine setup resolves `agy` and
+  `launch-team.sh login agy` authenticates in the dedicated agent environment.
+  [Gemini setup and migration](#gemini-swarm-and-orchestrator)
 
 ## What's new in 0.4.0
 

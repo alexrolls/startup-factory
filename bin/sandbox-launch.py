@@ -13,6 +13,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "bin")]
+from startup_factory_cli.antigravity import swarm_command
 from startup_factory_cli.config_values import read_config_file, value_for
 from startup_factory_cli.execution_backend import GuestCommand, LaunchScope, load_profile
 from startup_factory_cli.sandbox_deployment import load_deployment, verify_deployment
@@ -35,6 +36,8 @@ def guest_template(config, role: str, *, profile: str | None = None) -> str:
         if value:
             if "{prompt_file}" not in value:
                 raise ValueError("sandbox command must consume {prompt_file}")
+            if swarm_command(value) is not None:
+                raise ValueError("Gemini Swarm requires a native runner; enrolled Docker Sandboxes support only OpenAI model credentials")
             return value
     raise ValueError("configure an explicit Linux SANDBOX_DEFAULT_CMD or SANDBOX_<ROLE>_CMD")
 

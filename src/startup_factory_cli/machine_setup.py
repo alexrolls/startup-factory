@@ -24,8 +24,8 @@ class MachineSetupError(RuntimeError):
     """Machine provisioning could not be completed safely."""
 
 
-_SUPPORTED_CLIS = {"claude", "codex", "gemini", "aider", "deepseek-harness", "dsh"}
-_BARE_CLI = re.compile(r"^(claude|codex|gemini|aider|deepseek-harness|dsh)(?=[ \t]|$)")
+_SUPPORTED_CLIS = {"claude", "codex", "agy", "gemini", "aider", "deepseek-harness", "dsh"}
+_BARE_CLI = re.compile(r"^(claude|codex|agy|gemini|aider|deepseek-harness|dsh)(?=[ \t]|$)")
 
 
 def _absolute(value: str, label: str) -> Path:
@@ -375,7 +375,7 @@ def provision(*, skill: Path, project: Path, operator_home: str, caller_path: st
             if updated != command:
                 updates[key] = updated
                 rewritten += 1
-    for name in ("claude", "codex"):
+    for name in ("claude", "codex", "agy"):
         key = name.upper() + "_CLI_PATH"
         explicit = value_for(values, key)
         executable = Path(explicit) if explicit is not None else discovered.get(name)

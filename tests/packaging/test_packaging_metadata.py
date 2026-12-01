@@ -40,7 +40,7 @@ RESOURCE_ARCHIVE = "startup_factory_cli/resources/startup-factory.tar.gz"
 RESOURCE_CHECKSUM = f"{RESOURCE_ARCHIVE}.sha256"
 PRERELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "prerelease.yml"
 PROMOTE_WORKFLOW = ROOT / ".github" / "workflows" / "promote.yml"
-STABLE_VERSION = "0.4.0"
+STABLE_VERSION = "0.5.0"
 
 
 def expected_distribution_version() -> str:
@@ -204,7 +204,7 @@ class ProjectMetadataTests(unittest.TestCase):
 
 
 class BundledDefaultsTests(unittest.TestCase):
-    def test_role_command_defaults_keep_complete_quoted_prompt_templates(self) -> None:
+    def test_role_command_defaults_keep_complete_prompt_templates(self) -> None:
         config = TEAM_CONFIG.read_text(encoding="utf-8")
         command_keys = (
             "TEAM_LEAD_CMD",
@@ -228,6 +228,12 @@ class BundledDefaultsTests(unittest.TestCase):
         for key, value in values.items():
             self.assertTrue(value.startswith('"') and value.endswith('"'), key)
             self.assertIn("{prompt_file}", value, key)
+            if key == "REVIEWER_CMD":
+                self.assertEqual(
+                    shlex.split(value[1:-1]),
+                    ["agy", "--model", "gemini-4-hydrogen-medium", "{prompt_file}"],
+                )
+                continue
             self.assertIn(r'\"', value, key)
             # The parsed value must be the command string an operator wrote:
             # outer quotes removed, documented escapes folded, so the interior

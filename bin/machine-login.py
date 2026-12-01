@@ -49,16 +49,17 @@ def keychains_reachable(path: Path) -> bool:
         return False
 
 
-def prepare_macos_keychains(home: Path, account_home: Path, share: bool) -> None:
+def prepare_macos_keychains(home: Path, account_home: Path, share: bool, cli: str = "claude") -> None:
     """Only create the credential-store link after a deliberate opt-in flag."""
     destination = home / "Library" / "Keychains"
     if not share:
         if keychains_reachable(destination):
             return
+        name = "Claude" if cli == "claude" else "Antigravity"
         raise MachineSetupError(
-            "Claude login needs a reachable macOS keychain in AGENT_SANDBOX_HOME="
+            f"{name} login needs a reachable macOS keychain in AGENT_SANDBOX_HOME="
             f"{home}. To explicitly share your account's credential store, rerun "
-            "bin/launch-team.sh login claude --share-macos-keychain. This exposes "
+            f"bin/launch-team.sh login {cli} --share-macos-keychain. This exposes "
             "your account's Keychains directory to processes using this agent home. "
             "Alternatively provision a separate unlocked keychain in "
             f"{destination}. Never click 'Reset To Defaults' in a Keychain Not Found dialog."
@@ -84,7 +85,7 @@ def prepare_macos_keychains(home: Path, account_home: Path, share: bool) -> None
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", required=True)
-    parser.add_argument("--cli", choices=("claude", "codex"), required=True)
+    parser.add_argument("--cli", choices=("claude", "codex", "agy"), required=True)
     parser.add_argument("--executable", required=True)
     parser.add_argument("--interpreter")
     parser.add_argument("--share-macos-keychain", action="store_true")
@@ -97,11 +98,11 @@ def main() -> None:
             validate_cli_executable(args.interpreter, label=f"{args.cli} login interpreter")
             if args.interpreter else None
         )
-        if args.share_macos_keychain and (sys.platform != "darwin" or args.cli != "claude"):
-            raise MachineSetupError("--share-macos-keychain applies only to Claude on macOS")
-        if sys.platform == "darwin" and args.cli == "claude":
+        if args.share_macos_keychain and (sys.platform != "darwin" or args.cli not in ("claude", "agy")):
+            raise MachineSetupError("--share-macos-keychain applies only to Claude or Antigravity on macOS")
+        if sys.platform == "darwin" and args.cli in ("claude", "agy"):
             account = pwd.getpwuid(os.geteuid())
-            prepare_macos_keychains(home, Path(account.pw_dir), args.share_macos_keychain)
+            prepare_macos_keychains(home, Path(account.pw_dir), args.share_macos_keychain, args.cli)
         print(str(executable) + ("\x1f" + str(interpreter) if interpreter else ""))
     except (OSError, RuntimeError, MachineSetupError) as exc:
         parser.exit(1, f"launch-team: login: {exc}\n")

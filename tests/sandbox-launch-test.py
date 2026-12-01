@@ -29,6 +29,11 @@ class SandboxLaunchTest(unittest.TestCase):
         self.assertEqual(launch.guest_template(config, "backend", profile="standard"), "role {prompt_file}")
         self.assertEqual(launch.guest_template(config, "qa"), "default {prompt_file}")
 
+    def test_native_gemini_selection_cannot_run_in_an_enrolled_docker_guest(self):
+        config = parse_config_bytes(b'SANDBOX_BACKEND_CMD="agy --model gemini-4-hydrogen-medium {prompt_file}"\n')
+        with self.assertRaisesRegex(ValueError, "only OpenAI model credentials"):
+            launch.guest_template(config, "backend")
+
     def test_finite_prompt_uses_private_repository_and_scoped_guest_broker(self):
         prompt = launch.guest_prompt("backend", "", "team", "feature", "T-1", 1, "task").decode()
         self.assertIn("/workspace/project", prompt)
