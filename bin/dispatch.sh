@@ -412,9 +412,15 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
       fi
     fi
   fi
-  "$SKILL_DIR/bin/tracker-ops.sh" export "$fid" "$tasks_file" >/dev/null
   # Record the token only after a successful export, so a failed export can
-  # never leave a token claiming the cached snapshot is current.
+  # never leave a token claiming the cached snapshot is current. The check is
+  # explicit: the watch loop calls dispatch_once under `||`, where set -e does
+  # not apply, and a tracker outage would otherwise mark the old snapshot fresh.
+  if ! "$SKILL_DIR/bin/tracker-ops.sh" export "$fid" "$tasks_file" >/dev/null; then
+    : > "$token_file" 2>/dev/null || true
+    echo "dispatch: tracker export failed; the cached feature export will not be reused" >&2
+    return 1
+  fi
   "$SKILL_DIR/bin/tracker-ops.sh" change-token "$fid" 2>/dev/null \
     > "$token_file" || : > "$token_file"
   date -u +%s > "$export_stamp" 2>/dev/null || true
@@ -459,7 +465,7 @@ dispatch_once() { # dispatch_once <team> <featureId> <dry:yes|no> [target-task]
 
   # Holds must observe the complete authoritative feature, including work that
   # is reserved from autonomous claiming with an ignored label.
-  refresh_export_if_changed "$dir" "$fid" "$tasks_file"
+  refresh_export_if_changed "$dir" "$fid" "$tasks_file" || return 1
   if [ "$dry" != "yes" ]; then
     local hold_result hold_actions hold_action hold_task hold_graph changed=no
     hold_result="$(python3 "$SKILL_DIR/bin/task-hold.py" sync \
@@ -540,7 +546,7 @@ EOF
     # ours, and a hosted tracker does not promise that a read microseconds
     # later already reflects them. Trusting the token there could plan on a
     # snapshot missing the verdict we just published.
-    refresh_export_if_changed "$dir" "$fid" "$tasks_file" "$broker_work"
+    refresh_export_if_changed "$dir" "$fid" "$tasks_file" "$broker_work" || return 1
 
     # Close the observation race created by broker/finalizer work. If a human
     # moved a task to Blocked or reserved it with an ignored label during this

@@ -425,6 +425,27 @@ if [ "$(cat "$CACHE_WORKSPACE/dispatch.export-at")" != "0" ]; then
 else
   echo "FAIL: reuse was not bounded by EXPORT_MAX_REUSE_SECONDS"; FAILURES=$((FAILURES+1))
 fi
+# A failed export must not leave a token vouching for the old snapshot. The
+# watch loop runs each pass under `||`, where set -e does not apply, so this is
+# exercised there: an unmatched progress marker fails the export while the
+# change token still reads, as a tracker outage between the two calls would.
+cp "$CACHE_FID" "$CACHE_FID.good"
+printf '\n## 10 Broken [Ready to deploy]\n\n<!-- agent-squad:progress:start -->\n' >> "$CACHE_FID"
+watch_log="$(mktemp)"
+TEAM_RUNNER=background "$DISPATCH" "$CACHE_TEAM" "$CACHE_FID" --watch >"$watch_log" 2>&1 &
+watch_pid=$!
+for _ in $(seq 1 150); do grep -q 'pass failed' "$watch_log" && break; sleep 0.2; done
+pkill -P "$watch_pid" 2>/dev/null || true
+kill "$watch_pid" 2>/dev/null || true
+wait "$watch_pid" 2>/dev/null || true
+if grep -q 'pass failed' "$watch_log" && [ ! -s "$CACHE_WORKSPACE/dispatch.change-token" ]; then
+  echo "ok: a failed export in the watch loop clears the change token"
+else
+  echo "FAIL: a failed export left a change token claiming the snapshot is current"
+  cat "$watch_log"; FAILURES=$((FAILURES+1))
+fi
+rm -f "$watch_log"
+mv "$CACHE_FID.good" "$CACHE_FID"
 # Queued broker work forces the post-broker export. The brokers' writes are our
 # own, and a hosted tracker does not promise a read microseconds later reflects
 # them, so the token must not be allowed to vouch for that snapshot.
