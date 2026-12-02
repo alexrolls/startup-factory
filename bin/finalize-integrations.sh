@@ -525,7 +525,7 @@ run_recovery_validation() {
     --repo "$repo" \
     --config "$CONFIG" \
     --workspace "$workspace" --team "$team" --feature "$feature" --role validator \
-    "${sandbox_tree[@]}" \
+    ${sandbox_tree[@]+"${sandbox_tree[@]}"} \
     --changed-files -
 }
 
