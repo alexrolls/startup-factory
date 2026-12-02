@@ -124,18 +124,35 @@ config_value_parser() { # config_value_parser <config> value|state <KEY> | <conf
     --config "$config" --label "team config" --prefix launch-team "$mode" "$@"
 }
 
+config_snapshot_entry() { # config_snapshot_entry KEY -> CONFIG_ENTRY="state\x1fvalue" from this run's parse; empty if absent
+  local newline=$'\n' unit=$'\x1f'
+  local entries="$newline$CONFIG_SNAPSHOT$newline" marker="$newline$1$unit"
+  CONFIG_ENTRY=""
+  case "$entries" in *"$marker"*) ;; *) return 0 ;; esac
+  entries="${entries#*"$marker"}"
+  CONFIG_ENTRY="${entries%%"$newline"*}"
+}
+
 read_key() { # read_key KEY -> complete inert value; outer quotes/escapes/comments normalized
-  config_value_parser "$CONFIG" value "$1"
+  local unit=$'\x1f'
+  config_snapshot_entry "$1"
+  printf '%s' "${CONFIG_ENTRY#*"$unit"}"
 }
 
 config_value_state() { # config_value_state KEY -> missing|null|value from the same parser
-  config_value_parser "$CONFIG" state "$1"
+  local unit=$'\x1f'
+  config_snapshot_entry "$1"
+  [ -n "$CONFIG_ENTRY" ] || CONFIG_ENTRY=missing
+  printf '%s' "${CONFIG_ENTRY%%"$unit"*}"
 }
 
 validate_config_values() {
   # Fail closed in the parent shell: a malformed value must never reach a
   # `$(read_key ...)` subshell where its non-zero exit would look like "absent".
-  config_value_parser "$CONFIG" validate >/dev/null || exit 1
+  # The validated parse is kept for the rest of this run, so each later read
+  # of the team config is a lookup rather than an interpreter start.
+  unset CONFIG_SNAPSHOT
+  CONFIG_SNAPSHOT="$(config_value_parser "$CONFIG" snapshot)" || exit 1
 }
 
 validate_config_values

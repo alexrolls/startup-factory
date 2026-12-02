@@ -24,10 +24,10 @@ def main() -> int:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--label", default="team config")
     parser.add_argument("--prefix", default="config-value")
-    parser.add_argument("mode", choices=("validate", "value", "state"))
+    parser.add_argument("mode", choices=("validate", "value", "state", "snapshot"))
     parser.add_argument("key", nargs="?")
     args = parser.parse_args()
-    if args.mode != "validate" and args.key is None:
+    if args.mode in ("value", "state") and args.key is None:
         parser.error("value and state modes require KEY")
     try:
         values = read_config_file(args.config, args.label)
@@ -35,6 +35,15 @@ def main() -> int:
         print(f"{args.prefix}: {exc}", file=sys.stderr)
         return 1
     if args.mode == "validate":
+        return 0
+    if args.mode == "snapshot":
+        # One "KEY\x1fstate\x1fvalue" line per assignment, so a shell can keep
+        # the whole parse and answer later reads without another start. The
+        # parser admits no control character but tab, so neither separator
+        # can occur inside a value.
+        sys.stdout.write(
+            "".join(f"{key}\x1f{parsed.state}\x1f{parsed.value}\n" for key, parsed in values.items())
+        )
         return 0
     if args.mode == "state":
         sys.stdout.write(state_for(values, args.key))
