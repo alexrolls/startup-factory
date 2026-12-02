@@ -590,6 +590,16 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
 
+## What's new in 0.5.1
+
+- **Faster orchestration:** Launcher, dispatcher and outbox commands start far
+  fewer helper processes. An idle `dispatch.sh --once` pass drops from about
+  11 s to about 7.5 s, and `launch-team.sh doctor` from about 4.5 s to 1.2 s.
+- **Tracker outages:** When a tracker export fails during `dispatch.sh --watch`,
+  the pass now stops and the cached export is not reused on the next pass.
+- **macOS Bash 3.2:** `finalize-integrations.sh` recovery validation works when
+  the Docker sandbox backend is off.
+
 ## What's new in 0.5.0
 
 - **Gemini Swarm:** Antigravity runs native `/swarm` for Gemini assignments.
