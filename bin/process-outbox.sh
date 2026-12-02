@@ -150,6 +150,19 @@ runpy.run_path(script, run_name="__main__")
 # shell from consulting ambient PATH for any of them.
 python3() { broker_python "$@"; }
 
+json_fields() { # json_fields <dotted.path>... ; one JSON document on stdin -> the values joined by \x1f
+  # One interpreter start for several fields. Fails closed on a missing path or
+  # on a value that could be mistaken for a field separator.
+  python3 -c 'import json,sys
+d=json.load(sys.stdin); v=[]
+for path in sys.argv[1:]:
+    x=d
+    for k in path.split("."): x=x[int(k)] if isinstance(x,list) else x[k]
+    v.append(str(x))
+if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
+print("\x1f".join(v))' "$@"
+}
+
 read_key() {
   python3 "$SKILL_DIR/bin/config-value.py" --config "$CONFIG" \
     --label "team config" --prefix process-outbox value "$1"
@@ -1425,8 +1438,8 @@ PY
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
   entry="$(printf '%s' "$staged_assignment" | python3 -c 'import json,sys; print(json.load(sys.stdin)["entryPath"])')" \
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
-  staged_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stagedBodyPath"])' "$entry")"
-  phase="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["brokerPhase"])' "$entry")"
+  _json_fields="$(json_fields stagedBodyPath brokerPhase < "$entry")"
+  IFS=$'\x1f' read -r staged_body phase <<< "$_json_fields"
 
   if [ "$phase" = "pending" ]; then
     # Author once, then export and author/compare once more immediately before

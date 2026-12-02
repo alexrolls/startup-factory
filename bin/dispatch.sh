@@ -19,6 +19,19 @@ script_directory="${BASH_SOURCE[0]%/*}"
 SKILL_DIR="$(cd "$script_directory/.." && pwd -P)"
 . "$SKILL_DIR/bin/authority-bootstrap.sh"
 python3() { authority_runtime_python "$@"; }
+
+json_fields() { # json_fields <dotted.path>... ; one JSON document on stdin -> the values joined by \x1f
+  # One interpreter start for several fields. Fails closed on a missing path or
+  # on a value that could be mistaken for a field separator.
+  python3 -c 'import json,sys
+d=json.load(sys.stdin); v=[]
+for path in sys.argv[1:]:
+    x=d
+    for k in path.split("."): x=x[int(k)] if isinstance(x,list) else x[k]
+    v.append(str(x))
+if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
+print("\x1f".join(v))' "$@"
+}
 CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
@@ -616,9 +629,8 @@ PY
                 echo "plan: $concrete has no eligible concrete sandbox task; diagnostic retained"
                 continue
               fi
-              assigned_task="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[0])')"
-              assigned_role="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[1])')"
-              assigned_attempt="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[2])')"
+              _json_fields="$(printf '%s' "$assignment" | json_fields 0 1 2)"
+              IFS=$'\x1f' read -r assigned_task assigned_role assigned_attempt <<< "$_json_fields"
               if [ "$arg" = integrator ]; then
                 # Merge authority remains in the deterministic trusted host
                 # integrator. Its validation commands use fresh guest jobs.

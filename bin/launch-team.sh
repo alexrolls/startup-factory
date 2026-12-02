@@ -38,6 +38,19 @@ script_directory="${BASH_SOURCE[0]%/*}"
 SKILL_DIR="$(cd "$script_directory/.." && pwd -P)"
 . "$SKILL_DIR/bin/authority-bootstrap.sh"
 python3() { authority_runtime_python "$@"; }
+
+json_fields() { # json_fields <dotted.path>... ; one JSON document on stdin -> the values joined by \x1f
+  # One interpreter start for several fields. Fails closed on a missing path or
+  # on a value that could be mistaken for a field separator.
+  python3 -c 'import json,sys
+d=json.load(sys.stdin); v=[]
+for path in sys.argv[1:]:
+    x=d
+    for k in path.split("."): x=x[int(k)] if isinstance(x,list) else x[k]
+    v.append(str(x))
+if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
+print("\x1f".join(v))' "$@"
+}
 CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
@@ -1816,8 +1829,8 @@ mint_outbox_capability() { # role team feature kind task attempt instance worksp
     --role "$role" --kind "$kind" --task "$task" --attempt "$attempt" --instance "$instance" \
     --descriptor-only)" \
     || die "could not mint an outbox capability for $instance"
-  OUTBOX_CAPABILITY_ID="$(printf '%s' "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-  OUTBOX_CAPABILITY_INSTANCE="$(printf '%s' "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["instance"])')"
+  _json_fields="$(printf '%s' "$payload" | json_fields id instance)"
+  IFS=$'\x1f' read -r OUTBOX_CAPABILITY_ID OUTBOX_CAPABILITY_INSTANCE <<< "$_json_fields"
   OUTBOX_CANONICAL_WORKSPACE="$workspace"
   OUTBOX_TRANSPORT_LOCATOR="$(python3 "$SKILL_DIR/bin/publication-supervisor.py" locator \
     --repo "$REPO_ROOT" --handle "$OUTBOX_CAPABILITY_ID" \
@@ -2923,15 +2936,15 @@ compose_prompt() { # compose_prompt <team> <featureId> <role> [preset] [runtime]
       --config "$PLANNING_CONFIG" validate-handoff \
       --repo "$REPO_ROOT" --handoff "$planning_handoff" --team "$team")" \
       || die "the planning handoff is stale or invalid"
-    planning_spec="$(printf '%s' "$planning_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["spec"]["path"])')"
-    planning_plan="$(printf '%s' "$planning_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["plan"]["path"])')"
+    _json_fields="$(printf '%s' "$planning_json" | json_fields spec.path plan.path)"
+    IFS=$'\x1f' read -r planning_spec planning_plan <<< "$_json_fields"
   fi
   if [ "$PLANNING_PROVIDER" = egm ]; then
     egm_json="$(python3 "$SKILL_DIR/bin/planning.py" \
       --config "$PLANNING_CONFIG" preflight --runtime "$runtime" --repo "$REPO_ROOT")" \
       || die "EGM planning resources are missing or invalid"
-    egm_root="$(printf '%s' "$egm_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["egmRoot"])')"
-    egm_digest="$(printf '%s' "$egm_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["resourceDigest"])')"
+    _json_fields="$(printf '%s' "$egm_json" | json_fields egmRoot resourceDigest)"
+    IFS=$'\x1f' read -r egm_root egm_digest <<< "$_json_fields"
   fi
   local brief; brief="$(role_brief "$role")"
   [ -n "$brief" ] || die "unknown role: $role (no brief in roles/ or teams/roles/)"
@@ -3040,9 +3053,8 @@ compose_task_prompt() { # team feature role task attempt [preset] [mode] [broker
   esac
   local execution; execution="$("$SKILL_DIR/bin/task-packet.sh" "${packet_args[@]}")"
   local packet report profile command runtime
-  packet="$(printf '%s' "$execution" | python3 -c 'import json,sys; print(json.load(sys.stdin)["packetPath"])')"
-  report="$(printf '%s' "$execution" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reportPath"])')"
-  profile="$(printf '%s' "$execution" | python3 -c 'import json,sys; print(json.load(sys.stdin)["modelProfile"])')"
+  _json_fields="$(printf '%s' "$execution" | json_fields packetPath reportPath modelProfile)"
+  IFS=$'\x1f' read -r packet report profile <<< "$_json_fields"
   case "$mode" in
     launch)
       command="$(task_command_template "$role" "$profile")"
@@ -3211,8 +3223,8 @@ PY
   review_slot="$(python3 "$SKILL_DIR/bin/review-worktree.py" \
     --repo "$REPO_ROOT" --workspace "$dir" --role "$role" --task-key "$key" \
     --commit "$review_head")" || die "could not allocate an isolated review worktree"
-  review_tree="$(printf '%s' "$review_slot" | python3 -c 'import json,sys; print(json.load(sys.stdin)["worktree"])')"
-  review_id="$(printf '%s' "$review_slot" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reviewId"])')"
+  _json_fields="$(printf '%s' "$review_slot" | json_fields worktree reviewId)"
+  IFS=$'\x1f' read -r review_tree review_id <<< "$_json_fields"
   prompts="$(team_path "$dir" prompts/reviews)" || die "unsafe review prompt path"
   out="$(team_path "$dir" "prompts/reviews/$review_id.md")" || die "unsafe review prompt path"
   verdict="$(team_path "$dir" "artifacts/$key/verdict-$attempt-$review_id.md")" || die "unsafe verdict path"
@@ -3333,8 +3345,8 @@ assert len(matches)<=1, "duplicate lifecycle identities";
 print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else "")' "$role")" \
       || die "could not authenticate existing lifecycle state for $role"
     if [ -n "$existing_role_record" ]; then
-      existing_role_state="$(printf '%s' "$existing_role_record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
-      existing_role_created="$(printf '%s' "$existing_role_record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["createdAt"])')"
+      _json_fields="$(printf '%s' "$existing_role_record" | json_fields state createdAt)"
+      IFS=$'\x1f' read -r existing_role_state existing_role_created <<< "$_json_fields"
       if [ "$existing_role_state" = live ]; then
         [ "$owns_lane" != yes ] || release_launch_lane_lock
         echo "role instance already live: $role"
@@ -3630,8 +3642,8 @@ launch_task() { # team feature role task attempt [preset] [broker-restart contro
     if [ "$attempt" -gt "$previous" ]; then
       [ "$LIFECYCLE_ENABLED" = true ] \
         || die "cannot retire prior task attempt in unmanaged mode; stop it manually and configure protected lifecycle state"
-      previous_role="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["role"])' "$execution")"
-      recorded_previous_worktree="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["worktree"])' "$execution")"
+      _json_fields="$(json_fields role worktree < "$execution")"
+      IFS=$'\x1f' read -r previous_role recorded_previous_worktree <<< "$_json_fields"
       validate_role_id "$previous_role"
       case "$previous" in ''|*[!0-9]*) die "execution record has an unsafe previous attempt" ;; esac
       previous_worktree="$(team_path "$dir" "worktrees/$previous_role#$previous-$(task_key "$task")")" || die "unsafe previous worktree path"
@@ -3804,8 +3816,8 @@ assert len(matches)<=1, "duplicate lifecycle identities";
 print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else "")' "$instance")" \
     || die "restart-task could not authenticate lifecycle state"
   if [ -n "$record" ]; then
-    state="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
-    created="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["createdAt"])')"
+    _json_fields="$(printf '%s' "$record" | json_fields state createdAt)"
+    IFS=$'\x1f' read -r state created <<< "$_json_fields"
     if [ "$created" != "$expected_generation" ]; then
       die "restart-task lifecycle generation changed for $instance; no process was signaled"
     fi
@@ -3919,8 +3931,8 @@ assert len(matches)<=1, "duplicate lifecycle identities";
 print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else "")' "$role")" \
     || die "retire-role could not authenticate lifecycle state"
   if [ -n "$record" ]; then
-    state="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
-    created="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["createdAt"])')"
+    _json_fields="$(printf '%s' "$record" | json_fields state createdAt)"
+    IFS=$'\x1f' read -r state created <<< "$_json_fields"
     [ "$created" = "$expected_created" ] \
       || die "retire-role lifecycle generation changed for $role; no process was signaled"
     case "$state" in
@@ -4000,8 +4012,8 @@ assert len(matches)<=1, "duplicate lifecycle identities";
 print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else "")' "$role")" \
     || die "restart-role could not authenticate lifecycle state"
   if [ -n "$record" ]; then
-    state="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
-    created="$(printf '%s' "$record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["createdAt"])')"
+    _json_fields="$(printf '%s' "$record" | json_fields state createdAt)"
+    IFS=$'\x1f' read -r state created <<< "$_json_fields"
     if [ "$created" != "$expected_created" ]; then
       policy_json="$(python3 "$SKILL_DIR/bin/restart-policy.py" check \
         --root "$LIFECYCLE_STATE_ROOT" --repo "$REPO_ROOT" \
@@ -4091,8 +4103,8 @@ print(json.dumps(matches[0],sort_keys=True,separators=(",",":")) if matches else
       replacement_state=retired
       break
     fi
-    replacement_state="$(printf '%s' "$replacement_record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
-    replacement_observed_created="$(printf '%s' "$replacement_record" | python3 -c 'import json,sys; print(json.load(sys.stdin)["createdAt"])')"
+    _json_fields="$(printf '%s' "$replacement_record" | json_fields state createdAt)"
+    IFS=$'\x1f' read -r replacement_state replacement_observed_created <<< "$_json_fields"
     [ "$replacement_observed_created" = "$launched_generation" ] \
       || die "restart-role replacement generation changed before completion was recorded"
     case "$replacement_state" in
