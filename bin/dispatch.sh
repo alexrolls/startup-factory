@@ -182,6 +182,14 @@ team_path() { # team_path <absolute-workspace> <relative-path>
     --repo "$REPO_ROOT" --workspace "$1" --relative "$2"
 }
 
+team_paths() { # team_paths <absolute-workspace> <relative-path>... -> the paths joined by \x1f, from one start
+  local workspace="$1" relative arguments=()
+  shift
+  for relative in "$@"; do arguments+=(--relative "$relative"); done
+  python3 "$SKILL_DIR/bin/teamwork-path.py" child \
+    --repo "$REPO_ROOT" --workspace "$workspace" "${arguments[@]}"
+}
+
 role_live() { # role_live <team> <role> -> 0 if a live instance exists
   local rc
   if "$SKILL_DIR/bin/launch-team.sh" live-role "$1" "$2" >/dev/null; then
@@ -381,9 +389,9 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
   local dir="$1" fid="$2" tasks_file="$3" force="${4:-no}"
   # Declared then assigned: `local x="$(cmd)"` returns local's own status and
   # would hide a rejected path from set -e.
-  local token_file export_stamp max_reuse
-  token_file="$(team_path "$dir" dispatch.change-token)"
-  export_stamp="$(team_path "$dir" dispatch.export-at)"
+  local token_file export_stamp max_reuse paths
+  paths="$(team_paths "$dir" dispatch.change-token dispatch.export-at)"
+  IFS=$'\x1f' read -r token_file export_stamp <<< "$paths"
   max_reuse="$(read_key EXPORT_MAX_REUSE_SECONDS)"; max_reuse="${max_reuse:-900}"
   # A misconfigured value must not decide how long a stale export is trusted,
   # and must not abort the pass in a numeric test either. The ceiling keeps the
@@ -414,16 +422,12 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
 
 dispatch_once() { # dispatch_once <team> <featureId> <dry:yes|no> [target-task]
   local team="$1" fid="$2" dry="$3" target_task="${4:-}"
-  local dir lock tasks_file; dir="$(teamroot "$team")"
-  lock="$(team_path "$dir" dispatch.lock)"
-  tasks_file="$(team_path "$dir" tasks.json)"
-  # The planner reads these children directly; validate their entire lexical
-  # path before it can observe a forged cross-team/external symlink.
-  team_path "$dir" preset.env >/dev/null
-  team_path "$dir" product-acceptance-request.json >/dev/null
-  team_path "$dir" heartbeats >/dev/null
-  team_path "$dir" executions >/dev/null
-  team_path "$dir" claims >/dev/null
+  local dir lock tasks_file paths; dir="$(teamroot "$team")"
+  # The planner reads the trailing children directly; validate their entire
+  # lexical path before it can observe a forged cross-team/external symlink.
+  paths="$(team_paths "$dir" dispatch.lock tasks.json \
+    preset.env product-acceptance-request.json heartbeats executions claims)"
+  IFS=$'\x1f' read -r lock tasks_file _ <<< "$paths"
   local adapter="$TRACKER_ADAPTER"
   if is_mcp_only "$adapter"; then
     die "dispatch requires scriptable tracker access — $adapter is configured for MCP-only.

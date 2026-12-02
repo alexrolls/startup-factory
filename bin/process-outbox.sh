@@ -410,17 +410,16 @@ PY
 team="$1"; feature="$2"; only="${3:-}"
 root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 workspace="$(python3 "$SKILL_DIR/bin/teamwork-path.py" workspace --repo "$repo" --root "$root" --team "$team")"
-pending="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/pending)"
-bodies="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/bodies)"
+_paths="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative outbox/pending --relative outbox/bodies)"
+IFS=$'\x1f' read -r pending bodies <<< "$_paths"
 staged="$(python3 "$SKILL_DIR/bin/outbox_capability.py" delivery-root \
   --repo "$repo" --workspace "$workspace" --team "$team" --feature "$feature")" \
   || { echo "process-outbox: protected delivery storage is unavailable" >&2; exit 1; }
-authority="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/authoritative)"
-done="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/done)"
-failed="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/failed)"
-locks="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/locks)"
-preset_file="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative preset.env)"
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative events.ndjson >/dev/null
+_paths="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative outbox/authoritative --relative outbox/done --relative outbox/failed \
+  --relative outbox/locks --relative preset.env --relative events.ndjson)"
+IFS=$'\x1f' read -r authority done failed locks preset_file _ <<< "$_paths"
 mkdir -p "$pending" "$bodies" "$authority" "$done" "$failed" "$locks"
 
 trusted_policy_file=""

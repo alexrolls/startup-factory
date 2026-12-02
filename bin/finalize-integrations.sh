@@ -179,10 +179,9 @@ for raw in sys.argv[2:]:
 if os.path.commonpath([workspace, integrations]) != workspace:
     raise SystemExit("finalize-integrations: integrations directory escapes workspace")
 PY
-locks="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative integrations/.locks)"
-pm_dir="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative pm)"
-events_file="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative events.ndjson)"
-preset_file="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative preset.env)"
+_paths="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative integrations/.locks --relative pm --relative events.ndjson --relative preset.env)"
+IFS=$'\x1f' read -r locks pm_dir events_file preset_file <<< "$_paths"
 mkdir -p "$locks" "$pm_dir"
 python3 - "$workspace" "$locks" "$pm_dir" <<'PY'
 import os, stat, sys
