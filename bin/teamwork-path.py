@@ -99,7 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
     child_cmd = sub.add_parser("child")
     child_cmd.add_argument("--repo", required=True)
     child_cmd.add_argument("--workspace", required=True)
-    child_cmd.add_argument("--relative", required=True)
+    # Repeatable: each path gets the same checks, in order, in one start.
+    child_cmd.add_argument("--relative", required=True, action="append")
     return parser
 
 
@@ -109,7 +110,10 @@ def main() -> None:
         if args.command == "workspace":
             result = workspace(args.repo, args.root, args.team)
         else:
-            result = child(args.repo, args.workspace, args.relative)
+            results = [str(child(args.repo, args.workspace, relative)) for relative in args.relative]
+            if len(results) > 1 and any(mark in path for path in results for mark in "\x1f\n"):
+                fail("workspace path cannot be listed with others")
+            result = "\x1f".join(results)
     except (OSError, RuntimeError) as exc:
         fail(str(exc))
     print(result)

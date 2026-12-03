@@ -20,10 +20,8 @@ expected_tasks="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo"
   echo "sync-progress: tasks snapshot must be the canonical team tasks.json" >&2
   exit 1
 }
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative events.ndjson >/dev/null
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative pm >/dev/null
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative pm-projection.json >/dev/null
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative executions >/dev/null
+python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative events.ndjson --relative pm --relative pm-projection.json --relative executions >/dev/null
 args=(sync --repo "$repo" --workspace "$workspace" --team "$team" --feature "$feature" --tasks "$tasks"
       --tracker-ops "$SKILL_DIR/bin/tracker-ops.sh"
       --ignored-labels-json "${STARTUP_FACTORY_IGNORED_TASK_LABELS_JSON:-[]}")

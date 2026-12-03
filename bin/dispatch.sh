@@ -19,6 +19,19 @@ script_directory="${BASH_SOURCE[0]%/*}"
 SKILL_DIR="$(cd "$script_directory/.." && pwd -P)"
 . "$SKILL_DIR/bin/authority-bootstrap.sh"
 python3() { authority_runtime_python "$@"; }
+
+json_fields() { # json_fields <dotted.path>... ; one JSON document on stdin -> the values joined by \x1f
+  # One interpreter start for several fields. Fails closed on a missing path or
+  # on a value that could be mistaken for a field separator.
+  python3 -c 'import json,sys
+d=json.load(sys.stdin); v=[]
+for path in sys.argv[1:]:
+    x=d
+    for k in path.split("."): x=x[int(k)] if isinstance(x,list) else x[k]
+    v.append(str(x))
+if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
+print("\x1f".join(v))' "$@"
+}
 CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
@@ -167,6 +180,14 @@ teamroot() {
 team_path() { # team_path <absolute-workspace> <relative-path>
   python3 "$SKILL_DIR/bin/teamwork-path.py" child \
     --repo "$REPO_ROOT" --workspace "$1" --relative "$2"
+}
+
+team_paths() { # team_paths <absolute-workspace> <relative-path>... -> the paths joined by \x1f, from one start
+  local workspace="$1" relative arguments=()
+  shift
+  for relative in "$@"; do arguments+=(--relative "$relative"); done
+  python3 "$SKILL_DIR/bin/teamwork-path.py" child \
+    --repo "$REPO_ROOT" --workspace "$workspace" "${arguments[@]}"
 }
 
 role_live() { # role_live <team> <role> -> 0 if a live instance exists
@@ -368,9 +389,9 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
   local dir="$1" fid="$2" tasks_file="$3" force="${4:-no}"
   # Declared then assigned: `local x="$(cmd)"` returns local's own status and
   # would hide a rejected path from set -e.
-  local token_file export_stamp max_reuse
-  token_file="$(team_path "$dir" dispatch.change-token)"
-  export_stamp="$(team_path "$dir" dispatch.export-at)"
+  local token_file export_stamp max_reuse paths
+  paths="$(team_paths "$dir" dispatch.change-token dispatch.export-at)"
+  IFS=$'\x1f' read -r token_file export_stamp <<< "$paths"
   max_reuse="$(read_key EXPORT_MAX_REUSE_SECONDS)"; max_reuse="${max_reuse:-900}"
   # A misconfigured value must not decide how long a stale export is trusted,
   # and must not abort the pass in a numeric test either. The ceiling keeps the
@@ -391,9 +412,15 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
       fi
     fi
   fi
-  "$SKILL_DIR/bin/tracker-ops.sh" export "$fid" "$tasks_file" >/dev/null
   # Record the token only after a successful export, so a failed export can
-  # never leave a token claiming the cached snapshot is current.
+  # never leave a token claiming the cached snapshot is current. The check is
+  # explicit: the watch loop calls dispatch_once under `||`, where set -e does
+  # not apply, and a tracker outage would otherwise mark the old snapshot fresh.
+  if ! "$SKILL_DIR/bin/tracker-ops.sh" export "$fid" "$tasks_file" >/dev/null; then
+    : > "$token_file" 2>/dev/null || true
+    echo "dispatch: tracker export failed; the cached feature export will not be reused" >&2
+    return 1
+  fi
   "$SKILL_DIR/bin/tracker-ops.sh" change-token "$fid" 2>/dev/null \
     > "$token_file" || : > "$token_file"
   date -u +%s > "$export_stamp" 2>/dev/null || true
@@ -401,16 +428,12 @@ refresh_export_if_changed() { # <workspace> <featureId> <tasks-file>
 
 dispatch_once() { # dispatch_once <team> <featureId> <dry:yes|no> [target-task]
   local team="$1" fid="$2" dry="$3" target_task="${4:-}"
-  local dir lock tasks_file; dir="$(teamroot "$team")"
-  lock="$(team_path "$dir" dispatch.lock)"
-  tasks_file="$(team_path "$dir" tasks.json)"
-  # The planner reads these children directly; validate their entire lexical
-  # path before it can observe a forged cross-team/external symlink.
-  team_path "$dir" preset.env >/dev/null
-  team_path "$dir" product-acceptance-request.json >/dev/null
-  team_path "$dir" heartbeats >/dev/null
-  team_path "$dir" executions >/dev/null
-  team_path "$dir" claims >/dev/null
+  local dir lock tasks_file paths; dir="$(teamroot "$team")"
+  # The planner reads the trailing children directly; validate their entire
+  # lexical path before it can observe a forged cross-team/external symlink.
+  paths="$(team_paths "$dir" dispatch.lock tasks.json \
+    preset.env product-acceptance-request.json heartbeats executions claims)"
+  IFS=$'\x1f' read -r lock tasks_file _ <<< "$paths"
   local adapter="$TRACKER_ADAPTER"
   if is_mcp_only "$adapter"; then
     die "dispatch requires scriptable tracker access — $adapter is configured for MCP-only.
@@ -442,7 +465,7 @@ dispatch_once() { # dispatch_once <team> <featureId> <dry:yes|no> [target-task]
 
   # Holds must observe the complete authoritative feature, including work that
   # is reserved from autonomous claiming with an ignored label.
-  refresh_export_if_changed "$dir" "$fid" "$tasks_file"
+  refresh_export_if_changed "$dir" "$fid" "$tasks_file" || return 1
   if [ "$dry" != "yes" ]; then
     local hold_result hold_actions hold_action hold_task hold_graph changed=no
     hold_result="$(python3 "$SKILL_DIR/bin/task-hold.py" sync \
@@ -523,7 +546,7 @@ EOF
     # ours, and a hosted tracker does not promise that a read microseconds
     # later already reflects them. Trusting the token there could plan on a
     # snapshot missing the verdict we just published.
-    refresh_export_if_changed "$dir" "$fid" "$tasks_file" "$broker_work"
+    refresh_export_if_changed "$dir" "$fid" "$tasks_file" "$broker_work" || return 1
 
     # Close the observation race created by broker/finalizer work. If a human
     # moved a task to Blocked or reserved it with an ignored label during this
@@ -616,9 +639,8 @@ PY
                 echo "plan: $concrete has no eligible concrete sandbox task; diagnostic retained"
                 continue
               fi
-              assigned_task="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[0])')"
-              assigned_role="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[1])')"
-              assigned_attempt="$(printf '%s' "$assignment" | python3 -c 'import json,sys;print(json.load(sys.stdin)[2])')"
+              _json_fields="$(printf '%s' "$assignment" | json_fields 0 1 2)"
+              IFS=$'\x1f' read -r assigned_task assigned_role assigned_attempt <<< "$_json_fields"
               if [ "$arg" = integrator ]; then
                 # Merge authority remains in the deterministic trusted host
                 # integrator. Its validation commands use fresh guest jobs.

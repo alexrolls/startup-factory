@@ -150,6 +150,19 @@ runpy.run_path(script, run_name="__main__")
 # shell from consulting ambient PATH for any of them.
 python3() { broker_python "$@"; }
 
+json_fields() { # json_fields <dotted.path>... ; one JSON document on stdin -> the values joined by \x1f
+  # One interpreter start for several fields. Fails closed on a missing path or
+  # on a value that could be mistaken for a field separator.
+  python3 -c 'import json,sys
+d=json.load(sys.stdin); v=[]
+for path in sys.argv[1:]:
+    x=d
+    for k in path.split("."): x=x[int(k)] if isinstance(x,list) else x[k]
+    v.append(str(x))
+if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
+print("\x1f".join(v))' "$@"
+}
+
 read_key() {
   python3 "$SKILL_DIR/bin/config-value.py" --config "$CONFIG" \
     --label "team config" --prefix process-outbox value "$1"
@@ -397,17 +410,16 @@ PY
 team="$1"; feature="$2"; only="${3:-}"
 root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 workspace="$(python3 "$SKILL_DIR/bin/teamwork-path.py" workspace --repo "$repo" --root "$root" --team "$team")"
-pending="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/pending)"
-bodies="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/bodies)"
+_paths="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative outbox/pending --relative outbox/bodies)"
+IFS=$'\x1f' read -r pending bodies <<< "$_paths"
 staged="$(python3 "$SKILL_DIR/bin/outbox_capability.py" delivery-root \
   --repo "$repo" --workspace "$workspace" --team "$team" --feature "$feature")" \
   || { echo "process-outbox: protected delivery storage is unavailable" >&2; exit 1; }
-authority="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/authoritative)"
-done="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/done)"
-failed="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/failed)"
-locks="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative outbox/locks)"
-preset_file="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative preset.env)"
-python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" --relative events.ndjson >/dev/null
+_paths="$(python3 "$SKILL_DIR/bin/teamwork-path.py" child --repo "$repo" --workspace "$workspace" \
+  --relative outbox/authoritative --relative outbox/done --relative outbox/failed \
+  --relative outbox/locks --relative preset.env --relative events.ndjson)"
+IFS=$'\x1f' read -r authority done failed locks preset_file _ <<< "$_paths"
 mkdir -p "$pending" "$bodies" "$authority" "$done" "$failed" "$locks"
 
 trusted_policy_file=""
@@ -1425,8 +1437,8 @@ PY
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
   entry="$(printf '%s' "$staged_assignment" | python3 -c 'import json,sys; print(json.load(sys.stdin)["entryPath"])')" \
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
-  staged_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stagedBodyPath"])' "$entry")"
-  phase="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["brokerPhase"])' "$entry")"
+  _json_fields="$(json_fields stagedBodyPath brokerPhase < "$entry")"
+  IFS=$'\x1f' read -r staged_body phase <<< "$_json_fields"
 
   if [ "$phase" = "pending" ]; then
     # Author once, then export and author/compare once more immediately before

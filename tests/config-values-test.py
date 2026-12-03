@@ -119,6 +119,32 @@ QUOTED_NULL="null"
             self.assertIn("fixture: malformed configuration value for OTHER", result.stderr)
             self.assertEqual(result.stdout, "")
 
+    def test_cli_snapshot_lists_every_key_with_its_state_and_value(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "team.config.md"
+            config.write_text(
+                'PLAIN=value\nOFF=null\nSPACED="  a\tb  "   # note\n', encoding="utf-8"
+            )
+            command = [sys.executable, str(ROOT / "bin/config-value.py"), "--config", str(config)]
+            result = subprocess.run(
+                [*command, "snapshot"], text=True, capture_output=True, check=False
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout,
+                "PLAIN\x1fvalue\x1fvalue\nOFF\x1fnull\x1f\nSPACED\x1fvalue\x1f  a\tb  \n",
+            )
+            config.write_text("SAFE=true\nOTHER='unterminated\n", encoding="utf-8")
+            result = subprocess.run(
+                [*command, "--prefix", "fixture", "snapshot"],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("fixture: malformed configuration value for OTHER", result.stderr)
+            self.assertEqual(result.stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()
