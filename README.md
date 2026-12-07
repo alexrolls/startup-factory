@@ -29,7 +29,6 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 ## Table of contents
 
 - [Who it is for](#who-it-is-for)
-- [First Factory Pro](#first-factory-pro)
 - [Quick start (local Markdown, no tracker account)](#quick-start-local-markdown-no-tracker-account)
   - [Installing on a new machine](#installing-on-a-new-machine)
   - [Safe updates](#safe-updates)
@@ -37,6 +36,7 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 - [See the factory work](#see-the-factory-work)
 - [This is not another coding copilot](#this-is-not-another-coding-copilot)
 - [The delivery loop](#the-delivery-loop)
+- [First Factory Pro](#first-factory-pro)
 - [Meet the team](#meet-the-team)
 - [Six team presets](#six-team-presets)
 - [Bring your own agents, tracker, and stack](#bring-your-own-agents-tracker-and-stack)
@@ -59,114 +59,6 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 | **A team already living in a product board** | Keep scope, progress, findings, approvals, blockers, and delivery state where product decisions already happen. |
 
 Use your coding agent directly for a one-line fix. Startup Factory earns its keep when work crosses roles, branches, reviews, trackers, or production. See [Meet the team](#meet-the-team) for the roles it adds.
-
-## First Factory Pro
-
-**Run more agents at full pace. Keep their context private.**
-
-Startup Factory is the MIT-licensed delivery engine. It coordinates work through
-your board and governs reviews, integration, and release. **First Factory Pro**
-is the commercial companion for teams that want fast access to agent context,
-private evidence, and tighter control over where agents run.
-
-### Keep the board fast as agent traffic grows
-
-Linear and Jira Cloud both throttle API traffic. Linear raises API quotas on
-its higher-priced Business and Enterprise plans. Jira Cloud applies burst limits
-even to API-token integrations, and higher Jira plans offer more built-in
-automation. Board updates still follow the provider’s limits.
-
-Pro gives high-volume agent context its own path. Capture queues locally,
-approved memory is recalled from a local cache, and sync runs in the
-background. Your board stays focused on status and approvals, while session
-history, private handoffs, and recall use infrastructure you control. Size that
-deployment for your agent load without buying extra tracker capacity just to
-carry that context.
-
-**About 50 ms for local recall** in a synthetic test, even during a simulated
-network outage.
-
-### Secure context at every layer
-
-| Persistence layer | What it gives your team |
-|---|---|
-| **Local queue and recall cache** | Capture work as it happens and surface approved context in later prompts. Background sync keeps this path independent of tracker requests. |
-| **Private system of record** | Keep sessions, handoffs, and review evidence together. Project credentials and audience rules control access, and submissions are screened for recognized credential patterns. Reviewers approve which lessons become reusable team memory. |
-| **Versioned archive** | Retain accepted records in private storage with checksum receipts, so teams can trace decisions back to their evidence. |
-
-Pro also includes an **offline Linux isolation pilot** with a signed package,
-pinned runtime and job image, and host qualification. Jobs use scoped
-workspaces with networking disabled. The full governed gVisor team run remains
-in qualification.
-
-```mermaid
-flowchart TB
-    FACTORY["Startup Factory · Open source (MIT)<br/>Dispatch · review · release gates"]:::workflow
-    BOARD["Linear or Jira Cloud<br/>Status and approvals · API limits apply"]:::workflow
-    AGENTS["Agent teams<br/>Claude Code · Codex · other harnesses"]:::workflow
-    FACTORY -->|Board updates| BOARD
-    FACTORY -->|Dispatches| AGENTS
-
-    subgraph PRO["FIRST FACTORY PRO · PRIVATE CONTEXT ON YOUR INFRASTRUCTURE"]
-        direction LR
-        LOCAL["Local fast path<br/>Capture queue · recall cache"]:::fast
-        ACCESS["Security checks<br/>Project identity · audience · screening"]:::security
-        RECORDS[("Private records and memory<br/>Sessions · handoffs · review evidence<br/>Reviewer-approved lessons")]:::storage
-        ARCHIVE[("Versioned private archive<br/>Accepted records · checksum receipts")]:::storage
-        LOCAL <-->|Background sync| ACCESS
-        ACCESS <-->|Scoped access| RECORDS
-        RECORDS --> ARCHIVE
-    end
-
-    LINUX["Offline Linux isolation pilot<br/>Signed package · host qualification"]:::pilot
-    FACTORY -.->|Protected runner hook| LINUX
-    AGENTS <-->|Capture and recall| PRO
-
-    style PRO fill:#eff7ff,stroke:#8daed1,stroke-width:1.5px,color:#244265
-    classDef workflow fill:#dcecff,stroke:#4a76ad,stroke-width:1.5px,color:#16365d;
-    classDef fast fill:#dcf7ed,stroke:#479478,stroke-width:1.5px,color:#164a3a;
-    classDef security fill:#e0eaf8,stroke:#597ab0,stroke-width:1.5px,color:#183c67;
-    classDef storage fill:#eae3ff,stroke:#775ab3,stroke-width:1.5px,color:#33245e;
-    classDef pilot fill:#fff0d4,stroke:#ad790f,stroke-width:1.5px,stroke-dasharray:4 3,color:#4c330d;
-```
-
-### Security architecture for regulated teams
-
-**Know who can access agent context, what was approved, and which evidence was preserved.**
-Pro separates the agent’s local work buffer, the private review record, and the
-archive. Access is scoped at the service. Reviewers cannot approve their own
-evidence, and each verdict binds to a manifest containing the exact commits
-and file list.
-
-```mermaid
----
-config:
-  flowchart:
-    wrappingWidth: 430
-    rankSpacing: 42
----
-flowchart TB
-    CAPTURE["<b>01 · Controlled capture and recall</b><br/>Redact recognized credentials from queued text.<br/>Cache summaries the agent was authorized to access."]:::capture
-    RECORD["<b>02 · Project-scoped records and independent review</b><br/>Revocable project credentials and audience checks.<br/>Separate reviewer verdicts tied to exact commits and files."]:::record
-    ARCHIVE["<b>03 · Private, versioned evidence archive</b><br/>A dedicated worker archives accepted records.<br/>Verify object checksums before recording receipts."]:::archive
-
-    CAPTURE -->|Authenticated sync and content screening| RECORD
-    RECORD -->|Accepted records through the transactional outbox| ARCHIVE
-
-    classDef capture fill:#e1f4ef,stroke:#28785e,stroke-width:2px,color:#134533;
-    classDef record fill:#e4edff,stroke:#3d6399,stroke-width:2px,color:#173866;
-    classDef archive fill:#eee8ff,stroke:#6f4aab,stroke-width:2px,color:#372256;
-```
-
-The AWS pilot template blocks public archive access, requires TLS, and encrypts
-the versioned archive at rest. Startup Factory’s own gates retain merge and
-release authority.
-
-**Evaluating agent deployment in a regulated environment?**
-[Message Alex on LinkedIn](https://www.linkedin.com/in/alexischenko/) or
-email `alex [ ] ai-firstmatch.com` to discuss a Pro
-pilot. Bring your data access rules, evidence retention needs, and expected
-agent load.
 
 ## Quick start (local Markdown, no tracker account)
 
@@ -462,6 +354,114 @@ flowchart LR
 ```
 
 Every stage has an owner, an allowed set of actions, and a visible handoff. The complete lifecycle is documented in [`reference/lifecycle.md`](reference/lifecycle.md), and the multi-agent protocol lives in [`reference/orchestration.md`](reference/orchestration.md).
+
+## First Factory Pro
+
+**Run more agents at full pace. Keep their context private.**
+
+Startup Factory is the MIT-licensed delivery engine. It coordinates work through
+your board and governs reviews, integration, and release. **First Factory Pro**
+is the commercial companion for teams that want fast access to agent context,
+private evidence, and tighter control over where agents run.
+
+### Keep the board fast as agent traffic grows
+
+Linear and Jira Cloud both throttle API traffic. Linear raises API quotas on
+its higher-priced Business and Enterprise plans. Jira Cloud applies burst limits
+even to API-token integrations, and higher Jira plans offer more built-in
+automation. Board updates still follow the provider’s limits.
+
+Pro gives high-volume agent context its own path. Capture queues locally,
+approved memory is recalled from a local cache, and sync runs in the
+background. Your board stays focused on status and approvals, while session
+history, private handoffs, and recall use infrastructure you control. Size that
+deployment for your agent load without buying extra tracker capacity just to
+carry that context.
+
+**About 50 ms for local recall** in a synthetic test, even during a simulated
+network outage.
+
+### Secure context at every layer
+
+| Persistence layer | What it gives your team |
+|---|---|
+| **Local queue and recall cache** | Capture work as it happens and surface approved context in later prompts. Background sync keeps this path independent of tracker requests. |
+| **Private system of record** | Keep sessions, handoffs, and review evidence together. Project credentials and audience rules control access, and submissions are screened for recognized credential patterns. Reviewers approve which lessons become reusable team memory. |
+| **Versioned archive** | Retain accepted records in private storage with checksum receipts, so teams can trace decisions back to their evidence. |
+
+Pro also includes an **offline Linux isolation pilot** with a signed package,
+pinned runtime and job image, and host qualification. Jobs use scoped
+workspaces with networking disabled. The full governed gVisor team run remains
+in qualification.
+
+```mermaid
+flowchart TB
+    FACTORY["Startup Factory · Open source (MIT)<br/>Dispatch · review · release gates"]:::workflow
+    BOARD["Linear or Jira Cloud<br/>Status and approvals · API limits apply"]:::workflow
+    AGENTS["Agent teams<br/>Claude Code · Codex · other harnesses"]:::workflow
+    FACTORY -->|Board updates| BOARD
+    FACTORY -->|Dispatches| AGENTS
+
+    subgraph PRO["FIRST FACTORY PRO · PRIVATE CONTEXT ON YOUR INFRASTRUCTURE"]
+        direction LR
+        LOCAL["Local fast path<br/>Capture queue · recall cache"]:::fast
+        ACCESS["Security checks<br/>Project identity · audience · screening"]:::security
+        RECORDS[("Private records and memory<br/>Sessions · handoffs · review evidence<br/>Reviewer-approved lessons")]:::storage
+        ARCHIVE[("Versioned private archive<br/>Accepted records · checksum receipts")]:::storage
+        LOCAL <-->|Background sync| ACCESS
+        ACCESS <-->|Scoped access| RECORDS
+        RECORDS --> ARCHIVE
+    end
+
+    LINUX["Offline Linux isolation pilot<br/>Signed package · host qualification"]:::pilot
+    FACTORY -.->|Protected runner hook| LINUX
+    AGENTS <-->|Capture and recall| PRO
+
+    style PRO fill:#eff7ff,stroke:#8daed1,stroke-width:1.5px,color:#244265
+    classDef workflow fill:#dcecff,stroke:#4a76ad,stroke-width:1.5px,color:#16365d;
+    classDef fast fill:#dcf7ed,stroke:#479478,stroke-width:1.5px,color:#164a3a;
+    classDef security fill:#e0eaf8,stroke:#597ab0,stroke-width:1.5px,color:#183c67;
+    classDef storage fill:#eae3ff,stroke:#775ab3,stroke-width:1.5px,color:#33245e;
+    classDef pilot fill:#fff0d4,stroke:#ad790f,stroke-width:1.5px,stroke-dasharray:4 3,color:#4c330d;
+```
+
+### Security architecture for regulated teams
+
+**Know who can access agent context, what was approved, and which evidence was preserved.**
+Pro separates the agent’s local work buffer, the private review record, and the
+archive. Access is scoped at the service. Reviewers cannot approve their own
+evidence, and each verdict binds to a manifest containing the exact commits
+and file list.
+
+```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 430
+    rankSpacing: 42
+---
+flowchart TB
+    CAPTURE["<b>01 · Controlled capture and recall</b><br/>Redact recognized credentials from queued text.<br/>Cache summaries the agent was authorized to access."]:::capture
+    RECORD["<b>02 · Project-scoped records and independent review</b><br/>Revocable project credentials and audience checks.<br/>Separate reviewer verdicts tied to exact commits and files."]:::record
+    ARCHIVE["<b>03 · Private, versioned evidence archive</b><br/>A dedicated worker archives accepted records.<br/>Verify object checksums before recording receipts."]:::archive
+
+    CAPTURE -->|Authenticated sync and content screening| RECORD
+    RECORD -->|Accepted records through the transactional outbox| ARCHIVE
+
+    classDef capture fill:#e1f4ef,stroke:#28785e,stroke-width:2px,color:#134533;
+    classDef record fill:#e4edff,stroke:#3d6399,stroke-width:2px,color:#173866;
+    classDef archive fill:#eee8ff,stroke:#6f4aab,stroke-width:2px,color:#372256;
+```
+
+The AWS pilot template blocks public archive access, requires TLS, and encrypts
+the versioned archive at rest. Startup Factory’s own gates retain merge and
+release authority.
+
+**Evaluating agent deployment in a regulated environment?**
+[Message Alex on LinkedIn](https://www.linkedin.com/in/alexischenko/) or
+email `alex [ ] ai-firstmatch.com` to discuss a Pro
+pilot. Bring your data access rules, evidence retention needs, and expected
+agent load.
 
 ## Meet the team
 
