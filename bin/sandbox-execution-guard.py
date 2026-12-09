@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "bin")]
 from startup_factory_cli.sandbox_deployment import decode_object
 from startup_factory_cli.config_values import read_config_file, value_for
+from authority_config import configured_team_config
 from sandbox_acceptance import ImportPending, task_key, verify_configured_execution
 from sandbox_execution_data import regular_data
 from sandbox_completion import CompletionPending, verify_gate_completion
@@ -41,7 +42,9 @@ def main(argv=None):
             pending = True
         if not isinstance(task, str) or not task or len(task) > 1024:
             raise ValueError("invalid task")
-        config = read_config_file(ROOT / "config/team.config.md", label="team config")
+        config = read_config_file(configured_team_config(
+            args.repo, ROOT, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")
+        ), label="team config")
         backend = value_for(config, "AGENT_EXECUTION_BACKEND") or "protected-runner"
         if backend not in {"protected-runner", "docker-sandboxes"}:
             raise ValueError("unsupported configured backend")

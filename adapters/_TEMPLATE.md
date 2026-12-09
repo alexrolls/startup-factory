@@ -76,6 +76,7 @@ MCP tool / CLI command / file edit.
 | Set `[feature]` status | <...> |
 | Add a comment to a `[task]` | <...> |
 | Add a comment once by delivery id | <how `comment-once` finds the exact `delivery-id:` token before creating a comment> |
+| Read a task's comment history | <optional single-task `comments` support using the same normalized fields as feature export> |
 | Update a comment | <edit by stable comment id, or explicitly refuse if the tool cannot preserve the protocol> |
 | Export the `[tasks]` of a `[feature]` to a file | <how to dump id/title/status/assignee/description/comments as JSON — gives credential-less roles a read-only snapshot> |
 | Scan `[tasks]` across the configured board scope | <scriptable, paginated discovery using generic status inputs and the normalized schema in `reference/automation.md`> |
@@ -126,15 +127,15 @@ honors `TRACKER_OPERATION_TIMEOUT_SECONDS` (1–300 seconds, default 60); custom
 adapter subprocesses must not disable that deadline.
 
 `export` must exhaust every [task] and every nested comment/label/dependency
-page and emit `{adapter, featureId, exportedAt, tasks}`. `featureId` must equal
-the requested identifier exactly. `tasks` must have unique, non-empty string
+page. The core wraps records in `{schemaVersion, adapter, featureId, exportedAt, tasks}`.
+`featureId` must equal the requested identifier exactly. `tasks` must have unique, non-empty string
 `taskId` values and normalized `title`, generic `status`, raw status,
 `assignee`, `description`, `blockedBy`, `labels`, `updatedAt`, `revision`, and
 `comments`. When the tool exposes attachments, also emit stable normalized
 attachment metadata so resume review can detect additions, removals, and
 changes. `scan` must exhaust the explicitly configured board scope and emit
-schema-v1 `{adapter, scannedAt, statuses, items, orphans}` records; every item
-uses the same normalized fields plus an exact `featureId`. Never silently omit
+schema-v1 `{schemaVersion, adapter, scannedAt, statuses, items, orphans}` records.
+Every item uses the same normalized fields plus an exact `featureId`. Never silently omit
 out-of-scope records from an allegedly exhaustive feature export—reject the
 feature instead.
 
@@ -163,14 +164,22 @@ resume and must keep autonomous portfolio automation disabled. Also document
 label handling: `human-work` prevents new claims/launches
 and stops/fences matching in-flight work on reconciliation.
 
-Each comment must expose a stable `id`, `body`, author, and sortable `revision`;
-remote tools also expose `createdAt` and `updatedAt`. A file adapter may use
-null timestamps only when it supplies a monotonic exported revision. Sort
-comments oldest-first by effective last modification (`updatedAt`, else
-`createdAt`, else the adapter revision), then stable id. If exhaustive
-pagination or deterministic ordering cannot be proven, fail closed: gate logic
-treats the last comparable protocol comment as current.
+Each comment must expose a stable `id`, `body`, `author`, and sortable
+`revision`. Remote tools also expose `createdAt` and `updatedAt`. Sort remote
+comments oldest-first by effective last modification (`updatedAt`, then
+`createdAt`), breaking ties by stable ID. Markdown orders by `markdown-offset:N`
+and uses `createdAt` as advisory display metadata. When exhaustive pagination
+or deterministic ordering cannot be proven, fail closed so gate logic can rely
+on the last comparable protocol comment.
 Stable comment ids must be non-empty and unique within a task. Reject duplicate
 ids, malformed timestamps/revisions, missing remote timestamps, and an input
 sequence that is not already in that deterministic order. A file adapter's
 documented null timestamps do not waive its sortable-revision requirement.
+
+Keep each submitted body within one comment record. If the storage format
+uses text delimiters, quote or escape every body line, including blank lines,
+so header-shaped text cannot start another comment or attach metadata to it.
+The Markdown adapter uses `> ` for every body line. Only the first line of the
+decoded body can supply its protocol marker. Use provider IDs or separately
+recorded metadata for display attribution. Approval authority comes from the
+workflow's verified evidence.

@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "bin"))
 sys.path.insert(0, str(SKILL_DIR / "src"))
+from authority_config import AuthorityConfigError, configured_team_config
 from outbox_capability import (
     CapabilityError,
     request_signature,
@@ -2325,8 +2326,14 @@ def reconcile_command(args: argparse.Namespace) -> int:
     pending = private_directory(outbox / "pending", "control outbox pending")
     done = private_directory(outbox / "done", "control outbox done")
     failed = private_directory(outbox / "failed", "control outbox failed")
+    try:
+        team_config = configured_team_config(
+            repository, launcher.parent.parent, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")
+        )
+    except AuthorityConfigError as exc:
+        raise ControlError(str(exc)) from exc
     nudge_grace_seconds = read_config_integer(
-        launcher.parent.parent / "config" / "team.config.md",
+        team_config,
         "STALE_NUDGE_GRACE_SECONDS",
         120,
         1,

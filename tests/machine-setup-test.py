@@ -97,6 +97,59 @@ class MachineSetupTest(unittest.TestCase):
         self.assertRegex(base.name, r"^[a-f0-9]{12}$")
         self.assertEqual(result.lifecycle_root.parent, base)
 
+    def test_external_config_is_private_repeatable_and_keeps_local_overrides(self):
+        before = self.team.read_bytes()
+        result = self.provision(external_team_config=True)
+        external = self.state / "team.config.md"
+        self.assertEqual(result.external_team_config, external)
+        self.assertTrue(result.config_changed)
+        self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o600)
+        values = parse_config_bytes(external.read_bytes())
+        self.assertEqual(value_for(values, "BROKER_LIFECYCLE_ROOT"), str(result.lifecycle_root))
+        external.write_text(external.read_text() + 'AGENT_ENV_ALLOWLIST="PATH CLAUDE_CODE_USE_BEDROCK"\n')
+        edited = external.read_bytes()
+        identity = external.stat().st_ino
+        self.assertFalse(self.provision(external_team_config=True).config_changed)
+        self.assertEqual(external.stat().st_ino, identity)
+        self.assertEqual(external.read_bytes(), edited)
+        self.assertEqual(self.team.read_bytes(), before)
+
+    def test_dispatch_and_launcher_use_external_workspace_and_lifecycle(self):
+        for directory in ("bin", "reference", "roles", "src", "teams"):
+            shutil.copytree(ROOT / directory, self.skill / directory, dirs_exist_ok=True)
+        for name in ("automation.config.json", "planning.config.md", "statuses.config.json"):
+            shutil.copy2(ROOT / "config" / name, self.skill / "config" / name)
+        subprocess.run(["git", "init", "-q", "-b", "team-test"], cwd=self.project, check=True)
+        with self.team.open("a", encoding="utf-8") as handle:
+            handle.write('AGENT_ENV_ALLOWLIST="PATH"\nAGENT_SANDBOX_ENFORCED=false\n')
+        result = self.provision(external_team_config=True)
+        external = result.external_team_config
+        assert external is not None
+        external.write_text(external.read_text() + 'TEAMWORK_ROOT=.machine-teamwork\n')
+        assert result.markdown_root is not None
+        feature = result.markdown_root / "work.md"
+        feature.write_text(
+            "# Quiet [Active]\n\n## 1 Done [Ready to deploy]\n\n**Assignee:** backend\n"
+        )
+        environment = {"PATH": os.environ["PATH"], "STARTUP_FACTORY_TEAM_CONFIG": str(external)}
+        feature_id = feature.relative_to(self.project).as_posix()
+        preflight = subprocess.run(
+            [str(self.skill / "bin/launch-team.sh"), "preflight", "team-test", feature_id],
+            cwd=self.project, env=environment, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(preflight.returncode, 0, preflight.stderr + preflight.stdout)
+        command = [str(self.skill / "bin/dispatch.sh"), "team-test", feature_id, "--once"]
+        completed = subprocess.run(command, cwd=self.project, env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        self.assertTrue((self.project / ".machine-teamwork/team-test/tasks.json").is_file())
+        self.assertFalse((self.project / ".teamwork").exists())
+        unsafe = self.project / "team.config.md"
+        shutil.copy2(external, unsafe)
+        environment["STARTUP_FACTORY_TEAM_CONFIG"] = str(unsafe)
+        completed = subprocess.run(command, cwd=self.project, env=environment, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("disjoint from the repository", completed.stderr)
+
     def test_preserves_explicit_configured_paths(self):
         agent = self.root / "a"
         lifecycle = self.root / "l"

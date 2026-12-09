@@ -30,7 +30,7 @@ from startup_factory_cli.config_values import (  # noqa: E402
     value_for,
 )
 
-from authority_config import AuthorityConfigError, configured_lifecycle_root
+from authority_config import AuthorityConfigError, configured_lifecycle_root, configured_team_config
 from execution_descriptor import (
     ExecutionDescriptorError, execution_extensions, execution_version,
 )
@@ -2728,12 +2728,14 @@ def packet_restart_authorized(args, repository: Path) -> bool:
     ):
         raise SystemExit("runtime-state: packet restart evidence is invalid")
     skill_root = Path(__file__).resolve().parent.parent
-    expected_config = skill_root / "config" / "team.config.md"
     try:
+        expected_config = configured_team_config(
+            repository, skill_root, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")
+        )
         supplied_config = Path(args.config).resolve(strict=True)
         if supplied_config != expected_config.resolve(strict=True):
             raise AuthorityConfigError(
-                "packet restart evidence must use the installed team config"
+                "packet restart evidence must use the configured team config"
             )
         lifecycle_root = configured_lifecycle_root(
             expected_config,

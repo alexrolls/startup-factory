@@ -23,6 +23,8 @@ sys.path.insert(0, str(SKILL_DIR / "src"))
 from startup_factory_cli.config_values import (  # noqa: E402
     ConfigValueError,
     parse_config_bytes,
+    resolve_policy_source as select_policy_source,
+    select_team_config,
     value_for,
 )
 
@@ -319,93 +321,19 @@ def resolve_policy_source(
     *,
     label: str,
 ) -> Path:
-    """Authenticate the one config file selected for an authority-bearing run.
+    try:
+        return select_policy_source(default_config, repository, skill_dir, ambient, label=label)
+    except ConfigValueError as exc:
+        raise AuthorityConfigError(str(exc)) from exc
 
-    The exact bundled default remains valid.  A supervisor may instead select
-    an external file, but that file must be canonical, protected, outside both
-    the repository and installed skill, and safe to re-open without a fallback.
-    """
-    if label not in {"automation config", "project-management config"}:
-        raise AuthorityConfigError("unsupported policy source label")
+
+def configured_team_config(
+    repository: Path, skill_dir: Path, ambient: str | None = None
+) -> Path:
     try:
-        default_resolved = default_config.resolve(strict=True)
-        repository = repository.resolve(strict=True)
-        skill_dir = skill_dir.resolve(strict=True)
-    except OSError as exc:
-        raise AuthorityConfigError(
-            f"cannot resolve {label} trust boundary: {exc}"
-        ) from exc
-    selected = Path(ambient) if ambient is not None else default_config
-    selected_text = str(selected)
-    if (
-        not selected.is_absolute()
-        or selected_text != os.path.normpath(selected_text)
-    ):
-        raise AuthorityConfigError(f"{label} must be an absolute normalized path")
-    try:
-        resolved = selected.resolve(strict=True)
-    except OSError as exc:
-        raise AuthorityConfigError(f"{label} is unavailable: {exc}") from exc
-    for shared in (Path("/tmp"), Path("/private/tmp")):
-        for candidate in (selected, resolved):
-            try:
-                candidate.relative_to(shared)
-            except ValueError:
-                continue
-            raise AuthorityConfigError(
-                f"{label} must not live below a shared temporary directory"
-            )
-    if resolved != selected:
-        raise AuthorityConfigError(
-            f"{label} must already be its canonical non-symlink path"
-        )
-    current = Path(resolved.anchor)
-    for part in resolved.parent.parts[1:]:
-        current /= part
-        try:
-            metadata = current.lstat()
-        except OSError as exc:
-            raise AuthorityConfigError(
-                f"cannot inspect {label} parent {current}: {exc}"
-            ) from exc
-        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            raise AuthorityConfigError(
-                f"{label} parent chain must contain non-symlink directories"
-            )
-        if metadata.st_uid not in {0, os.geteuid()} or stat.S_IMODE(
-            metadata.st_mode
-        ) & 0o022:
-            raise AuthorityConfigError(
-                f"{label} parent chain must be executor/root-owned and not group/world-writable: {current}"
-            )
-    try:
-        metadata = resolved.lstat()
-    except OSError as exc:
-        raise AuthorityConfigError(f"cannot inspect {label}: {exc}") from exc
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-        raise AuthorityConfigError(f"{label} must be a non-symlink regular file")
-    if metadata.st_size <= 0 or metadata.st_size > 1024 * 1024:
-        raise AuthorityConfigError(f"{label} must contain 1..1048576 bytes")
-    if metadata.st_uid not in {0, os.geteuid()} or stat.S_IMODE(
-        metadata.st_mode
-    ) & 0o022:
-        raise AuthorityConfigError(
-            f"{label} must be executor/root-owned and not group/world-writable"
-        )
-    if resolved != default_resolved:
-        for boundary, boundary_label in (
-            (repository, "repository"),
-            (skill_dir, "installed skill"),
-        ):
-            try:
-                common = Path(os.path.commonpath((str(resolved), str(boundary))))
-            except ValueError:
-                continue
-            if common in {resolved, boundary}:
-                raise AuthorityConfigError(
-                    f"external {label} must be disjoint from the {boundary_label}"
-                )
-    return resolved
+        return select_team_config(repository, skill_dir, ambient)
+    except ConfigValueError as exc:
+        raise AuthorityConfigError(str(exc)) from exc
 
 
 def validated_runtime_path(value: str, repository: Path, skill_dir: Path) -> str:
@@ -520,7 +448,7 @@ def main() -> int:
     policy_source.add_argument(
         "--label",
         required=True,
-        choices=("automation config", "project-management config"),
+        choices=("automation config", "project-management config", "team config"),
     )
 
     runtime_path = subparsers.add_parser("runtime-path")

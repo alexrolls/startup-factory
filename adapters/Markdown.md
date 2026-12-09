@@ -91,7 +91,8 @@ Call the billing charge endpoint on submit.
 | Set `[task]` assignee | Edit the `**Assignee:**` line in that section; use the role name verbatim (e.g. `backend`) |
 | Set `[task]` labels | Add or edit optional `**Labels:** label-one, label-two`; use `human-work` to reserve the task for people when portfolio automation is enabled |
 | Set `[feature]` status | Edit the `#` title line's trailing `[Status]` |
-| Add a comment to a `[task]` | Append a `> <marker> (yyyy-MM-dd): <content>` line under the task section, where `<marker>` is the exact orchestration marker (e.g. `[design-note]`, `[review-approval]`) or `note` for free-form comments |
+| Add a comment to a `[task]` | `bin/tracker-ops.sh comment <featureId>#<number> [bodyfile]` appends a quoted body and posting metadata. Manual `> ` blocks under the task section are also readable |
+| Read a task's comment history | `bin/tracker-ops.sh comments <featureId>#<number> [outfile]` |
 | Export the `[tasks]` of a `[feature]` to a file | `bin/tracker-ops.sh export <featureId> <outfile>` |
 | Scan `[tasks]` across the configured board scope | `bin/tracker-ops.sh scan <outfile> --status Planned --status Blocked` walks non-symlinked `feature.md` files below `MARKDOWN_ROOT` |
 | update comment | Structured protocol comments remain append-only. Post a new comment carrying `supersedes: <marker>-<round>`; readers treat the highest round as current. |
@@ -102,7 +103,7 @@ Call the billing charge endpoint on submit.
 > **Helper script.** `bin/tracker-ops.sh` performs these edits mechanically — `claim`,
 > `state`, `comment` (body from a file or stdin), `upsert-progress`,
 > `upsert-digest`, `upsert-deployment`, idempotent `integrate <hash>`,
-> `feature-state`, `export`, and `scan`. When
+> `feature-state`, `export`, `scan`, and `comments`. When
 > using it, address a [task] as `<featureId>#<taskId>` (the feature file plus the task
 > number, e.g. `.workspace/task-manager/2026-07-06-payments/feature.md#2`), since a task
 > number alone doesn't name the file.
@@ -135,6 +136,15 @@ Call the billing charge endpoint on submit.
   capability receipt; copying a signed-looking line into this file grants
   nothing.
 - Comment markers must be exact (e.g. `[design-note]`, `[review-approval]`) — never paraphrase them.
+- The helper prefixes every line of a submitted comment body, including blank
+  lines, with `> `. Only unquoted document structure can end the body or
+  carry a comment's metadata. A literal header or metadata marker inside the
+  body stays part of that comment.
+- The exported `revision` (`markdown-offset:N`) defines file order. The helper
+  decodes its nanosecond posting marker to an advisory UTC `createdAt`.
+  Unmarked comments have a null `createdAt`. Markdown always uses null for
+  `updatedAt`. When the helper knows the launched role it exposes
+  `author: agent:<role>` as display metadata.
 - A task may contain at most one matched managed progress block. Duplicate or
   half-written progress markers fail export and upsert closed; repair the file
   instead of allowing two comments to share the managed progress identity.

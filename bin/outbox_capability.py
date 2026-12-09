@@ -1382,8 +1382,9 @@ def locked_tracker_effect(
     if not hold_checker.is_file() or hold_checker.is_symlink():
         raise CapabilityError("pinned task-hold checker is unavailable")
     with authority_lock(repository):
+        verified_producer = None
         if entry.get("producerCapability") is not None:
-            _verify_entry(
+            verified_producer = _verify_entry(
                 repository,
                 workspace,
                 entry,
@@ -1483,9 +1484,13 @@ def locked_tracker_effect(
                 return hold.returncode
             tracker_environment = os.environ.copy()
             tracker_environment.pop("STARTUP_FACTORY_LIFECYCLE_STATE_ROOT", None)
+            tracker_environment.pop("STARTUP_FACTORY_TEAM_CONFIG", None)
+            tracker_environment.pop("STARTUP_FACTORY_ROLE", None)
+            if effect[0] == "comment-once" and verified_producer is not None:
+                tracker_environment["STARTUP_FACTORY_ROLE"] = verified_producer["role"]
             # Broker filesystem authority must never cross into the
-            # credentialed adapter process; only already-open, exact effect
-            # arguments do.
+            # credentialed adapter process. The adapter receives only the
+            # verified display role and the exact effect arguments.
             result = subprocess.run(
                 [str(tracker), *effect], check=False, env=tracker_environment
             )

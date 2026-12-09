@@ -645,14 +645,21 @@ def validate(
 
     def record(name: str, index: int) -> dict:
         raw = comments[index]
+        revision = raw.get("revision")
+        markdown = isinstance(revision, str) and revision.startswith("markdown-offset:")
+        # A Markdown comment's protected receipt establishes its producer and
+        # publication time. Keep advisory display fields out of its digest.
+        author = None if markdown else raw.get("author")
+        created_at = None if markdown else raw.get("createdAt")
+        updated_at = None if markdown else raw.get("updatedAt")
         return {
             "marker": name,
             "id": None if raw.get("id") is None else str(raw.get("id")),
             "body": normalize(raw.get("body")),
-            "author": None if raw.get("author") is None else str(raw.get("author")),
-            "createdAt": None if raw.get("createdAt") is None else str(raw.get("createdAt")),
-            "updatedAt": None if raw.get("updatedAt") is None else str(raw.get("updatedAt")),
-            "revision": None if raw.get("revision") is None else str(raw.get("revision")),
+            "author": None if author is None else str(author),
+            "createdAt": None if created_at is None else str(created_at),
+            "updatedAt": None if updated_at is None else str(updated_at),
+            "revision": None if revision is None else str(revision),
             "receipt": (
                 request_receipt if name == "review-request" else approval_receipts[name]
             ),

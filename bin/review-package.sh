@@ -45,6 +45,11 @@ read_key() {
 [ $# -eq 2 ] || { echo "usage: review-package.sh <team> <taskId>" >&2; exit 2; }
 team="$1"; task="$2"
 repo="$(sf_python "$SKILL_DIR/bin/delivery_profile.py" repo-root --path "$PWD")"
+if [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+  CONFIG="$(sf_python "$SKILL_DIR/bin/authority_config.py" policy-source \
+    --default-config "$CONFIG" --repo "$repo" --skill "$SKILL_DIR" \
+    --label "team config" --ambient "$STARTUP_FACTORY_TEAM_CONFIG")" || exit 1
+fi
 root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 workspace="$(sf_python "$SKILL_DIR/bin/teamwork-path.py" workspace --repo "$repo" --root "$root" --team "$team")"
 key="$(sf_python "$SKILL_DIR/bin/runtime-state.py" key "$task")"

@@ -120,6 +120,23 @@ class LinearPaginationTest(unittest.TestCase):
         self.ns = load_definitions("Linear", "LINEAR_DEFAULT_TEAM=ENG\n")
         self.linear = self.ns["Linear"]()
 
+    def test_task_comments_use_the_issue_in_the_configured_team(self):
+        self.linear.resolve_team = mock.Mock(return_value={"id": "team-id"})
+        self.linear.issue = mock.Mock(return_value={"id": "issue-id", "team": {"id": "team-id"}})
+        self.linear.issue_connection = mock.Mock(side_effect=[
+            [{"id": "comment-id", "body": "note", "user": {"name": "Tracker bot"},
+              "createdAt": "2026-07-01T12:00:00Z", "updatedAt": "2026-07-01T12:10:00Z"}],
+            [{"name": "needs-review"}],
+        ])
+        result = self.linear.read_task_comments("ENG-1")
+        self.assertEqual("Tracker bot", result["comments"][0]["author"])
+        self.assertEqual(["needs-review"], result["labels"])
+        self.assertEqual([mock.call("issue-id", "comments"), mock.call("issue-id", "labels")],
+                         self.linear.issue_connection.call_args_list)
+        self.linear.issue.return_value["team"]["id"] = "other-team"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.linear.read_task_comments("OTHER-1")
+
     def test_receipt_governed_comment_round_trips_exact_body(self):
         body = (
             "[review-request]\n"
@@ -463,6 +480,22 @@ class JiraPaginationTest(unittest.TestCase):
             "Jira", "JIRA_PROJECT_KEY=PROJ\nJIRA_TASK_ISSUE_TYPE=Story\n")
         self.jira = self.ns["Jira"]()
 
+    def test_task_comments_reuse_complete_inline_comments_and_require_scope(self):
+        issue = self.issue("PROJ-1")
+        issue["fields"]["comment"] = {"startAt": 0, "total": 1, "comments": [
+            {"id": "1", "body": self.jira.adf("note"), "author": {"accountId": "bot-1"},
+             "created": "2026-07-01T12:00:00Z", "updated": "2026-07-01T12:10:00Z"},
+        ]}
+        self.jira.api = mock.Mock(side_effect=[{"key": "PROJ"}, issue])
+        result = self.jira.read_task_comments("PROJ-1")
+        self.assertEqual("bot-1", result["comments"][0]["author"])
+        self.assertEqual("note", result["comments"][0]["body"])
+        self.assertEqual(2, self.jira.api.call_count)
+        issue["fields"]["project"]["key"] = "OTHER"
+        self.jira.api.side_effect = [{"key": "PROJ"}, issue]
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.jira.read_task_comments("OTHER-1")
+
     def test_receipt_governed_comment_round_trips_exact_adf_text(self):
         body = (
             "[review-request]\n"
@@ -740,6 +773,22 @@ class GitHubPaginationTest(unittest.TestCase):
     def setUp(self):
         self.ns = load_definitions("GitHubIssues", "GITHUB_REPO=owner/repo\n")
         self.github = self.ns["GitHubIssues"]()
+
+    def test_task_comments_exhaust_pages_and_refuse_pull_requests(self):
+        issue = self.issue(2)
+        self.github.raw_gh = mock.Mock(side_effect=[
+            json.dumps(issue),
+            json.dumps([[self.comment(20, "2026-07-02T12:10:00Z")],
+                        [self.comment(10, "2026-07-02T12:00:00Z")]]),
+        ])
+        result = self.github.read_task_comments("2")
+        self.assertEqual([10, 20], [row["id"] for row in result["comments"]])
+        self.assertEqual("octobot", result["comments"][0]["author"])
+        self.assertEqual(["status:todo"], result["labels"])
+        issue["pull_request"] = {}
+        self.github.raw_gh.side_effect = [json.dumps(issue)]
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.github.read_task_comments("2")
 
     def test_receipt_governed_comment_round_trips_exact_body(self):
         body = (

@@ -15,7 +15,6 @@ SKILL_DIR="$(cd "$script_directory/.." && pwd -P)"
 . "$SKILL_DIR/bin/authority-bootstrap.sh"
 python3() { authority_runtime_python "$@"; }
 POLICY_SOURCE_ROOT="${STARTUP_FACTORY_TEAM_POLICY_SOURCE_ROOT:-$SKILL_DIR}"
-CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
 GIT_EXECUTABLE="$(python3 "$SKILL_DIR/bin/delivery_profile.py" git-executable)"
@@ -32,6 +31,7 @@ read_key() {
 AUTHORITY_REPO="$(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
   git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$PWD" rev-parse --show-toplevel)" \
   || die "cannot resolve canonical repository before authority binding"
+CONFIG="$(authority_team_config "$AUTHORITY_REPO")" || die "team configuration is unavailable"
 authority_args=(policy-source --default-config "$DEFAULT_PM_CONFIG" --repo "$AUTHORITY_REPO" --skill "$SKILL_DIR" --label "project-management config")
 [ -z "${STARTUP_FACTORY_PM_CONFIG+x}" ] \
   || authority_args+=(--ambient "$STARTUP_FACTORY_PM_CONFIG")

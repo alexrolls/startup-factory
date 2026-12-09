@@ -126,6 +126,9 @@ broker_python() {
   verify_broker_python_identity || return 1
   if [ "$BROKER_LIFECYCLE_VALIDATED" = yes ]; then
     environment+=("STARTUP_FACTORY_LIFECYCLE_STATE_ROOT=$STARTUP_FACTORY_LIFECYCLE_STATE_ROOT")
+    if [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+      environment+=("STARTUP_FACTORY_TEAM_CONFIG=$CONFIG")
+    fi
   fi
   if [ $# -gt 0 ]; then
     case "$1" in
@@ -168,6 +171,13 @@ read_key() {
     --label "team config" --prefix process-outbox value "$1"
 }
 
+repo="$(python3 "$SKILL_DIR/bin/delivery_profile.py" repo-root --path "$PWD")"
+if [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+  CONFIG="$(broker_python "$SKILL_DIR/bin/authority_config.py" policy-source \
+    --default-config "$CONFIG" --repo "$repo" --skill "$SKILL_DIR" \
+    --label "team config" --ambient "$STARTUP_FACTORY_TEAM_CONFIG")" || exit 1
+fi
+
 configured_lifecycle_root="$(python3 "$SKILL_DIR/bin/config-value.py" \
   --config "$CONFIG" --label "team config" --prefix process-outbox \
   value BROKER_LIFECYCLE_ROOT)" || exit 1
@@ -176,7 +186,6 @@ configured_lifecycle_root="$(python3 "$SKILL_DIR/bin/config-value.py" \
   exit 1
 }
 
-repo="$(python3 "$SKILL_DIR/bin/delivery_profile.py" repo-root --path "$PWD")"
 validated_lifecycle_root="$(broker_python - \
   "$configured_lifecycle_root" "$ambient_lifecycle_root" "$repo" "$SKILL_DIR" <<'PY'
 import os, stat, sys
@@ -374,7 +383,7 @@ broker_tracker() {
     -u STARTUP_FACTORY_RELEASE_EXECUTOR \
     -u STARTUP_FACTORY_PM_SUPERVISOR \
     -u STARTUP_FACTORY_INTEGRATION_BROKER \
-    -u STARTUP_FACTORY_AUTOMATION_CONFIG -u STARTUP_FACTORY_PM_CONFIG \
+    -u STARTUP_FACTORY_AUTOMATION_CONFIG -u STARTUP_FACTORY_PM_CONFIG -u STARTUP_FACTORY_TEAM_CONFIG \
     -u TRACKER_ADAPTER \
     "TRACKER_PROJECT_ROOT=$repo" \
     "STARTUP_FACTORY_AUTOMATION_CONFIG=$AUTOMATION_CONFIG" \

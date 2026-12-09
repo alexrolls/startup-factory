@@ -41,6 +41,16 @@ NOW = datetime(2026, 8, 29, 12, 0, tzinfo=timezone.utc)
 REPOSITORY_ID = "a" * 64
 
 
+class MarkdownRoutingMetadataTest(unittest.TestCase):
+    def test_manual_routing_update_supersedes_timestamped_comment(self):
+        items = [{"comments": [
+            {"body": "team-preset: deep-backend", "createdAt": "2026-07-14T12:00:00Z",
+             "revision": "markdown-offset:10"},
+            {"body": "team-preset: deep-frontend", "revision": "markdown-offset:20"},
+        ]}]
+        self.assertEqual(("deep-frontend", None), pm_agent.latest_metadata(items, "team-preset"))
+
+
 def snapshot(**changes):
     value = {
         "schemaVersion": "agent-health-snapshot-v1",

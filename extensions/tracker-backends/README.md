@@ -23,6 +23,12 @@ Export `Backend`, a class whose constructor accepts one context dictionary with
 - `upsert_progress`, `upsert_digest`, `upsert_deployment`
 - `export`, `scan`
 
+To support `tracker-ops.sh comments`, also implement `read_task_comments(task_id)`.
+Verify the task against the configured tracker scope and return an object with
+`labels` and `comments` lists in the same format as a task in `export`. The core
+applies ignored-label policy and normalized comment validation. Existing
+backends can continue to expose comments through `export` alone.
+
 `bin/tracker-ops.sh` keeps ownership of normalized operation parsing, legal
 transitions, the human-only exit from `[Blocked]`, `human-work` mutation fences,
 claim/integration idempotency, and status read-back. The backend implements the

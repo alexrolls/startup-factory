@@ -272,9 +272,13 @@ def verify_configured_execution(record: dict, repository: Path, workspace: Path,
                                 team: str, feature: str, task: str, runtime_root: Path,
                                 *, allow_pending: bool = False) -> dict | None:
     """A Docker record cannot silently enter a legacy/native integration path."""
+    from authority_config import configured_team_config
     from startup_factory_cli.config_values import read_config_file, value_for
     from execution_descriptor import execution_version
-    config = read_config_file(runtime_root / "config/team.config.md", label="team config")
+    team_config = configured_team_config(
+        repository, runtime_root, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")
+    )
+    config = read_config_file(team_config, label="team config")
     backend = value_for(config, "AGENT_EXECUTION_BACKEND") or "protected-runner"
     version = execution_version(record)
     if backend not in {"protected-runner", "docker-sandboxes"}:

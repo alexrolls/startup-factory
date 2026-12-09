@@ -697,6 +697,30 @@ class CliReadinessTest(unittest.TestCase):
         self.assertFalse(self.sandbox_execution_marker.exists())
         self.assertEqual(self.target.stat().st_mtime_ns, before)
 
+    def test_team_doctor_checks_external_commands_and_lifecycle_authority(self) -> None:
+        default = self.target / "config/team.config.md"
+        external = self.root / "external-team.config.md"
+        external.write_bytes(default.read_bytes())
+        external.chmod(0o600)
+        default.write_text("TEAM_LEAD_CMD=null\nBROKER_LIFECYCLE_ROOT=null\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"STARTUP_FACTORY_TEAM_CONFIG": str(external)}):
+            code, output, error = self.invoke("doctor", "--mode", "team", "--json")
+        self.assertEqual((code, error), (1, ""), output + error)
+        checks = {check["id"]: check for check in json.loads(output)["checks"]}
+        self.assertEqual(checks["team-config.detected"]["status"], "pass")
+        self.assertEqual(checks["team-runtime.configured"]["status"], "pass")
+        self.assertEqual(checks["lifecycle-authority.configured"]["status"], "pass")
+
+        default.write_bytes(external.read_bytes())
+        external.chmod(0o660)
+        with mock.patch.dict(os.environ, {"STARTUP_FACTORY_TEAM_CONFIG": str(external)}):
+            code, output, error = self.invoke("doctor", "--mode", "team", "--json")
+        self.assertEqual((code, error), (1, ""), output + error)
+        checks = {check["id"]: check for check in json.loads(output)["checks"]}
+        self.assertEqual(checks["team-config.detected"]["status"], "fail")
+        self.assertIn("not group/world-writable", checks["team-config.detected"]["message"])
+        self.assertEqual(checks["team-runtime.configured"]["status"], "fail")
+
     def test_team_doctor_rejects_operator_writable_runner_or_ancestor(self) -> None:
         for writable in (self.sandbox_runner, self.sandbox_runner.parent):
             with self.subTest(writable=writable):

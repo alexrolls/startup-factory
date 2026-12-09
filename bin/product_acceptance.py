@@ -95,8 +95,13 @@ def _candidates(snapshot: dict) -> list[dict]:
             marker = MARKER_RE.match(body)
             if not marker:
                 continue
-            created_raw = comment.get("createdAt")
-            updated_raw = comment.get("updatedAt")
+            revision = comment.get("revision")
+            markdown = isinstance(revision, str) and revision.startswith("markdown-offset:")
+            # Markdown tracker metadata is advisory. Preserve the ordinal
+            # timeline and approval digest for existing tracker snapshots.
+            created_raw = None if markdown else comment.get("createdAt")
+            updated_raw = None if markdown else comment.get("updatedAt")
+            author = None if markdown else comment.get("author")
             created = _parse_time(created_raw)
             updated = _parse_time(updated_raw)
             if updated_raw is not None:
@@ -112,7 +117,7 @@ def _candidates(snapshot: dict) -> list[dict]:
                     "marker": marker.group(1),
                     "body": body,
                     "commentId": None if comment.get("id") is None else str(comment.get("id")),
-                    "author": None if comment.get("author") is None else str(comment.get("author")),
+                    "author": None if author is None else str(author),
                     "createdAtRaw": created_raw,
                     "createdAt": created,
                     "updatedAtRaw": updated_raw,
@@ -124,8 +129,8 @@ def _candidates(snapshot: dict) -> list[dict]:
                         or (updated_raw is not None and updated is None)
                     ),
                     "invalidChronology": bool(created and updated and updated < created),
-                    "revisionRaw": comment.get("revision"),
-                    "revision": _parse_revision(comment.get("revision")),
+                    "revisionRaw": revision,
+                    "revision": _parse_revision(revision),
                 }
             )
     return candidates
