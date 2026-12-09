@@ -699,6 +699,7 @@ for required_file in \
   SECURITY.md \
   adapters/_TEMPLATE.md \
   adapters/GitHubIssues.md \
+  adapters/GitLabIssues.md \
   adapters/Jira.md \
   adapters/Linear.md \
   adapters/Markdown.md \
@@ -748,6 +749,7 @@ for required_file in \
   extensions/integration-packs/deployment/docker-compose.json \
   extensions/integration-packs/deployment/kubernetes.json \
   extensions/integration-packs/tracker/github-issues.json \
+  extensions/integration-packs/tracker/gitlab-issues.json \
   extensions/integration-packs/tracker/jira.json \
   extensions/integration-packs/tracker/linear.json \
   extensions/integration-packs/tracker/markdown.json \

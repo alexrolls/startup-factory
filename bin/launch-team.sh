@@ -159,7 +159,7 @@ validate_config_values
 
 tracker_credential_name() {
   case "$1" in
-    LINEAR_API_KEY|JIRA_BASE_URL|JIRA_EMAIL|JIRA_API_TOKEN|GH_TOKEN|GITHUB_TOKEN) return 0 ;;
+    LINEAR_API_KEY|JIRA_BASE_URL|JIRA_EMAIL|JIRA_API_TOKEN|GH_TOKEN|GITHUB_TOKEN|GITLAB_TOKEN|GITLAB_BASE_URL) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -2518,6 +2518,7 @@ preflight() { # preflight <team> <featureId> — fail before five agents do
     Linear:       LINEAR_ACCESS=rest  +  LINEAR_API_KEY
     Jira:         JIRA_ACCESS=rest    +  JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
     GitHubIssues: GITHUB_USE_MCP=false  (gh CLI is the scriptable path)
+    GitLabIssues: GITLAB_PROJECT + GITLAB_TOKEN (GITLAB_BASE_URL for a self-managed instance)
   Or use harness mode: launch-team.sh compose <team> <featureId> <role> [preset]"
   fi
   local probe_err

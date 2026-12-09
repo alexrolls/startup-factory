@@ -194,13 +194,14 @@ walkthrough.
 List the shipped catalog with:
 
 ```bash
-uvx startup-factory@0.2.0 integration-pack list --agent codex --project .
+uvx startup-factory integration-pack list --agent codex --project .
 ```
 
-The first catalog includes Markdown, GitHub Issues, Jira, and Linear trackers;
-GitHub Actions exact-commit verification; and inactive Docker Compose and
-Kubernetes deployment-boundary descriptors. They are operator inputs, not
-runnable workflows or deployable manifests. Follow the same validate, preview,
-apply, doctor sequence for one pack at a time. Configure credentials in the operator
-environment or provider secret store only—never in a pack, plan, generated
-template, task description, or repository configuration.
+The catalog includes Markdown, GitHub Issues, GitLab Issues, Jira, and Linear
+trackers, GitHub Actions exact-commit verification, and inactive Docker Compose
+and Kubernetes deployment templates. Follow the same validate, preview, apply,
+doctor sequence for one pack at a time. For GitLab.com or GitLab Self-Managed,
+select `tracker-gitlab-issues` with Startup Factory 0.5.4 or newer and configure
+the project after applying the pack. [GitLab setup](../adapters/GitLabIssues.md)
+
+Store credentials in the operator environment or provider secret store.

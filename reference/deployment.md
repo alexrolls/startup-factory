@@ -325,9 +325,11 @@ setting `enabled`):
 ```
 
 The sample `trackerEnvironmentAllowlist` happens to show Linear. For Jira,
-GitHub Issues, Markdown, or a custom deterministic adapter, replace that entry
-with only the exact variables its scriptable backend consumes. The release
-executor interprets normalized tracker records, not provider-specific objects.
+GitHub Issues, GitLab Issues, Markdown, or a custom deterministic adapter, replace
+that entry with only the exact variables its scriptable backend consumes. For
+GitLab Issues, pass `GITLAB_TOKEN`. Include `GITLAB_BASE_URL` and `SSL_CERT_FILE`
+when the service uses them to configure the instance or its certificate trust.
+The release executor interprets normalized tracker records.
 
 Only configured hooks need a `trustedHookDigests` entry; `plan`, `apply`,
 `status`, `verify`, and `verifyCi` are required. `verifyApproval` is required in

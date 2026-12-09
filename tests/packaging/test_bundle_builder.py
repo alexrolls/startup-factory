@@ -84,9 +84,11 @@ class BundleBuilderTest(unittest.TestCase):
         self.assertTrue(
             {
                 "adapters/GitHubIssues.md",
+                "adapters/GitLabIssues.md",
                 "adapters/Jira.md",
                 "adapters/Linear.md",
                 "adapters/Markdown.md",
+                "extensions/integration-packs/tracker/gitlab-issues.json",
             }.issubset(required)
         )
 

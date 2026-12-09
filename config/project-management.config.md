@@ -14,7 +14,7 @@ Set exactly one value. It must match an adapter filename in `../adapters/` (with
 PRODUCT_MANAGEMENT_TOOL=Markdown
 ```
 
-Available out of the box: `Linear`, `Jira`, `GitHubIssues`, `Markdown`.
+Available out of the box: `Linear`, `Jira`, `GitHubIssues`, `GitLabIssues`, `Markdown`.
 Add your own by creating `../adapters/<Name>.md` (copy `_TEMPLATE.md`).
 
 > `Markdown` is the zero-setup default: it stores features and tasks as local files and
@@ -47,6 +47,14 @@ JIRA_ACCESS=mcp                   # mcp = Atlassian MCP server; rest = REST API 
 GITHUB_REPO=null                  # "owner/repo"; explicit value REQUIRED for automation
 GITHUB_USE_MCP=false              # false = use the `gh` CLI; true = use the GitHub MCP server
 ```
+
+### GitLabIssues
+```
+GITLAB_PROJECT=null               # Required numeric project ID or full namespace/path
+GITLAB_BASE_URL=null              # Instance URL; otherwise use GITLAB_BASE_URL from the environment, then https://gitlab.com
+```
+
+GitLab Issues uses REST and reads `GITLAB_TOKEN` from the environment.
 
 ### Markdown
 ```

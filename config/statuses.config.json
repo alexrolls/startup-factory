@@ -4,15 +4,15 @@
       { "name": "Planned", "kind": "queued", "initial": true,
         "owner": { "role": "team-lead" },
         "transitions": ["Active"],
-        "tool": { "Linear": "ToDo", "Jira": "ToDo", "GitHubIssues": "milestone open + label status:todo", "Markdown": "[Planned]" } },
+        "tool": { "Linear": "ToDo", "Jira": "ToDo", "GitHubIssues": "milestone open + label status:todo", "GitLabIssues": "milestone open", "Markdown": "[Planned]" } },
       { "name": "Active", "kind": "working",
         "owner": { "role": "team-lead" },
         "transitions": ["Resolved"],
-        "tool": { "Linear": "In Progress", "Jira": "In Progress", "GitHubIssues": "milestone open, >=1 task active (derived)", "Markdown": "[Active]" } },
+        "tool": { "Linear": "In Progress", "Jira": "In Progress", "GitHubIssues": "milestone open, >=1 task active (derived)", "GitLabIssues": "milestone open, >=1 task active (derived)", "Markdown": "[Active]" } },
       { "name": "Resolved", "kind": "completed", "terminal": true,
         "owner": { "role": "release-executor" },
         "transitions": [],
-        "tool": { "Linear": "Live", "Jira": "Live", "GitHubIssues": "milestone closed + label status:live", "Markdown": "[Resolved]" } }
+        "tool": { "Linear": "Live", "Jira": "Live", "GitHubIssues": "milestone closed + label status:live", "GitLabIssues": "milestone closed", "Markdown": "[Resolved]" } }
     ]
   },
   "tasks": {
@@ -20,15 +20,15 @@
       { "name": "Planned", "kind": "queued", "initial": true,
         "owner": { "role": "team-lead" },
         "transitions": ["Active", "Blocked"],
-        "tool": { "Linear": "ToDo", "Jira": "ToDo", "GitHubIssues": "open + label status:todo", "Markdown": "[Planned]" } },
+        "tool": { "Linear": "ToDo", "Jira": "ToDo", "GitHubIssues": "open + label status:todo", "GitLabIssues": "open + label status:todo", "Markdown": "[Planned]" } },
       { "name": "Active", "kind": "working",
         "owner": { "role": "implementer" },
         "transitions": ["Review", "Blocked"],
-        "tool": { "Linear": "In Progress", "Jira": "In Progress", "GitHubIssues": "open + label status:in-progress", "Markdown": "[Active]" } },
+        "tool": { "Linear": "In Progress", "Jira": "In Progress", "GitHubIssues": "open + label status:in-progress", "GitLabIssues": "open + label status:in-progress", "Markdown": "[Active]" } },
       { "name": "Review", "kind": "review",
         "owner": { "role": "reviewer" },
         "transitions": ["Planned", "Ready to deploy", "Blocked"],
-        "tool": { "Linear": "In Review", "Jira": "In Review", "GitHubIssues": "open + label status:in-review", "Markdown": "[Review]" } },
+        "tool": { "Linear": "In Review", "Jira": "In Review", "GitHubIssues": "open + label status:in-review", "GitLabIssues": "open + label status:in-review", "Markdown": "[Review]" } },
       { "name": "Blocked", "kind": "blocked",
         "owner": { "role": "human" },
         "transitionAuthority": {
@@ -36,11 +36,11 @@
           "exit": { "roles": ["human"], "automation": false }
         },
         "transitions": ["Planned", "Active", "Review"],
-        "tool": { "Linear": "Blocked", "Jira": "Blocked", "GitHubIssues": "open + label status:blocked", "Markdown": "[Blocked]" } },
+        "tool": { "Linear": "Blocked", "Jira": "Blocked", "GitHubIssues": "open + label status:blocked", "GitLabIssues": "open + label status:blocked", "Markdown": "[Blocked]" } },
       { "name": "Ready to deploy", "kind": "integrated", "terminal": true, "requiresCommit": true,
         "owner": { "role": "integrator" },
         "transitions": [],
-        "tool": { "Linear": "Ready for production", "Jira": "Ready for production", "GitHubIssues": "closed + label status:ready-for-production", "Markdown": "[Ready to deploy]" } }
+        "tool": { "Linear": "Ready for production", "Jira": "Ready for production", "GitHubIssues": "closed + label status:ready-for-production", "GitLabIssues": "closed + label status:ready-for-production", "Markdown": "[Ready to deploy]" } }
     ]
   },
   "markers": {

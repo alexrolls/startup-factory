@@ -47,7 +47,7 @@ printf '%s\n' '---' 'name: startup-factory' 'description: Test fixture.' '---' >
 printf 'runtime-v1\n' > "$UPSTREAM/runtime.txt"
 printf 'upstream-adapter-v1\n' > "$UPSTREAM/adapters/BuiltIn.md"
 printf 'retired-adapter-v1\n' > "$UPSTREAM/adapters/Retired.md"
-for adapter in GitHubIssues Jira Linear Markdown; do
+for adapter in GitHubIssues GitLabIssues Jira Linear Markdown; do
   printf 'fixture adapter:%s\n' "$adapter" > "$UPSTREAM/adapters/$adapter.md"
 done
 for required_file in \
@@ -91,6 +91,7 @@ for required_file in \
   extensions/integration-packs/deployment/docker-compose.json \
   extensions/integration-packs/deployment/kubernetes.json \
   extensions/integration-packs/tracker/github-issues.json \
+  extensions/integration-packs/tracker/gitlab-issues.json \
   extensions/integration-packs/tracker/jira.json \
   extensions/integration-packs/tracker/linear.json \
   extensions/integration-packs/tracker/markdown.json \
@@ -220,7 +221,7 @@ env STARTUP_FACTORY_REMOTE_URL="$UPSTREAM" STARTUP_FACTORY_REF=main \
 check "SKILL.md-only generic install is repaired transactionally" \
   test -x "$PARTIAL_INSTALL/bin/update-installed-skill.sh"
 
-for tool in Linear Jira GitHubIssues Markdown; do
+for tool in Linear Jira GitHubIssues GitLabIssues Markdown; do
   TOOL_PROJECT="$TMP/project with spaces-$tool"
   mkdir -p "$TOOL_PROJECT"
   if [ "$tool" != "Markdown" ]; then
@@ -238,6 +239,10 @@ for tool in Linear Jira GitHubIssues Markdown; do
     GitHubIssues)
       TOOL_INSTALL="$TOOL_PROJECT/custom skills/startup-factory"
       TOOL_SETTING='GITHUB_REPO=acme/widgets'
+      ;;
+    GitLabIssues)
+      TOOL_INSTALL="$TOOL_PROJECT/.agents/skills/startup-factory"
+      TOOL_SETTING='GITLAB_PROJECT=acme/platform/widgets'
       ;;
     Markdown)
       TOOL_INSTALL="$TOOL_PROJECT/global startup-factory"

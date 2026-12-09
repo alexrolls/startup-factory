@@ -7,7 +7,7 @@ place a project declares which board it uses and how to reach it.
 Pick one tracker in [`config/project-management.config.md`](../config/project-management.config.md):
 
 ```
-PRODUCT_MANAGEMENT_TOOL=Markdown      # or Linear, Jira, GitHubIssues
+PRODUCT_MANAGEMENT_TOOL=Markdown      # or Linear, Jira, GitHubIssues, GitLabIssues
 ```
 
 Then wire its access (skip entirely for `Markdown`):
@@ -18,6 +18,7 @@ Then wire its access (skip entirely for `Markdown`):
 | **Linear** | MCP **or** REST API key | `LINEAR_ACCESS=mcp\|rest`; for `rest`, export `LINEAR_API_KEY` |
 | **Jira** | MCP **or** REST API token | `JIRA_ACCESS=mcp\|rest`, exact `JIRA_PROJECT_KEY` and child `JIRA_TASK_ISSUE_TYPE`; for `rest`, export `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
 | **GitHub Issues** | `gh` CLI **or** GitHub MCP | `GITHUB_REPO` (explicitly required for automation; interactive use may infer from git remote), `GITHUB_USE_MCP` |
+| **GitLab Issues** | REST access token | `GITLAB_PROJECT` (project ID or full namespace/path), optional `GITLAB_BASE_URL` for Self-Managed, and `GITLAB_TOKEN` in the environment. [Setup](../adapters/GitLabIssues.md) |
 
 The **REST/API-key** paths mean harnesses without an MCP client (Codex, Aider,
 plain scripts) are first-class. Each [`adapters/<Tool>.md`](../adapters/) has an *Access
@@ -44,7 +45,7 @@ are traversable. The package ships the default project-management config with
 mode `0644` and preserves the mode of an existing project config on update.
 If the service uses an external file, set
 `STARTUP_FACTORY_PM_CONFIG` to its canonical absolute path. Keep tracker keys
-such as `LINEAR_API_KEY` and `JIRA_API_TOKEN` in the service environment. Move
+such as `LINEAR_API_KEY`, `JIRA_API_TOKEN`, and `GITLAB_TOKEN` in the service environment. Move
 any credentials out of an existing config before changing its permissions.
 Give a board poller its own read-only tracker credentials where the provider
 supports them. GitHub Issues uses the `gh` credential available to the service.
@@ -62,7 +63,7 @@ Release credentials follow the separate [`credentialEnvFile` contract](deploymen
 standard output. Named snapshots use atomic regular-file replacement, which
 preserves the existing owner, group, and access mode. Concurrent readers see
 a complete old or new snapshot. Consumers upgrading from older builds may encounter an `export`
-without `schemaVersion` during the rollout. All four bundled scriptable adapters
+without `schemaVersion` during the rollout. All bundled scriptable adapters
 support `comments`, which refuses tasks excluded by the configured ignored-label
 policy. A custom adapter can opt in to the command or continue to
 expose comments through feature export.
@@ -83,6 +84,7 @@ Approval and resume gates use their separate verified evidence.
 | Linear | Project issue pages, with extra requests for overflowing comment, label, and dependency pages | Comment and label pages for one issue, plus scope checks if a team is configured |
 | Jira | Project check and issue search pages, with extra requests for overflowing comment pages | Project and task lookup, with extra comment pages when the inline response is incomplete |
 | GitHub Issues | Milestone and issue pages, plus comment and blocker lookups per issue | Issue lookup and paginated comments |
+| GitLab Issues | Project milestone and issue pages, plus note and issue-link pages per issue | Issue lookup and paginated notes |
 
 Remote requests and `gh` subprocesses default to a 60-second transport timeout.
 Set `TRACKER_OPERATION_TIMEOUT_SECONDS` to an integer from 1 through 300 to

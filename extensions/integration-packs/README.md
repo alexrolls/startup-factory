@@ -34,9 +34,13 @@ Credential entries have an exact policy and contain environment-variable names
 only. `none` means the pack needs no external credential,
 `required-environment` means every listed name is unconditionally needed, and
 `adapter-managed` means the existing adapter access mode owns authentication and
-the pack must list no unconditional names. The Markdown pack uses `none`; the
-hosted tracker packs use `adapter-managed`. Applying them does not change `LINEAR_ACCESS`, `JIRA_ACCESS`,
-or `GITHUB_USE_MCP`, so MCP OAuth, REST environment variables, and `gh` stored
+the pack must list no unconditional names. The Markdown pack uses `none`.
+The GitLab Issues pack requires `GITLAB_TOKEN`. Set `GITLAB_PROJECT` and any
+instance URL after applying it. [GitLab setup](../../adapters/GitLabIssues.md)
+
+Linear, Jira, and GitHub Issues use `adapter-managed`. Applying their packs
+preserves `LINEAR_ACCESS`, `JIRA_ACCESS`, and `GITHUB_USE_MCP`, so MCP OAuth,
+REST environment variables, and `gh` stored
 authentication remain conditional choices documented by the adapters. Doctor
 therefore never falsely labels REST tokens as missing for the default MCP path,
 and never treats absent GitHub token variables as failure when stored `gh` auth

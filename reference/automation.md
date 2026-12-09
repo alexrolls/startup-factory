@@ -174,17 +174,17 @@ seven minutes because `*/7` resets at each hour and does not preserve a stable
 seven-minute cadence. Use a service timer or hosted scheduler for other valid
 polling intervals.
 
-Cron cannot call an MCP client. Linear and Jira automation therefore use their
-scriptable REST modes; GitHub uses its CLI; Markdown uses files. Keep credentials
-in the scheduler's secret facility, never in repository config or a crontab line.
+Cron requires scriptable access. Linear, Jira, and GitLab Issues use REST,
+GitHub Issues uses its CLI, and Markdown uses files. Store tracker credentials
+in the scheduler's secret facility.
 Remote adapter HTTP/CLI calls use a 60-second deadline by default; an operator
 may set the non-secret `TRACKER_OPERATION_TIMEOUT_SECONDS` from 1 to 300, while
 the supervisor's outer `operationTimeoutSeconds` remains the hard process-group
 deadline.
 Remote scans also require an explicit scope and fail closed if it cannot be resolved:
-`LINEAR_DEFAULT_TEAM`, exact `JIRA_PROJECT_KEY` plus `JIRA_TASK_ISSUE_TYPE`, or
-`GITHUB_REPO` respectively. Jira resolves the configured project before every
-scan/export, includes the configured child issue type in JQL, and rejects any
+`LINEAR_DEFAULT_TEAM`, exact `JIRA_PROJECT_KEY` plus `JIRA_TASK_ISSUE_TYPE`,
+`GITHUB_REPO`, or `GITLAB_PROJECT` respectively. Jira resolves its configured
+project before each scan or export, includes the child issue type in JQL, and rejects any
 returned issue whose project or type does not match; an Epic can therefore never
 be normalized as an actionable child ticket.
 Those are shipped adapter examples, not core dependencies. A custom

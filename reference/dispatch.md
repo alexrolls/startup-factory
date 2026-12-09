@@ -75,8 +75,8 @@ The contract on that token is the important part:
 
 Shipped support: Markdown (exact, a digest of the single board file) and Linear
 (a high-water mark over the project, its most recently updated issue including
-archived ones, and its most recently updated comment). Jira and GitHub Issues
-export every pass.
+archived ones, and its most recently updated comment). Jira, GitHub Issues, and
+GitLab Issues export every pass.
 
 ## Seeing a stalled board
 
