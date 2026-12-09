@@ -530,6 +530,10 @@ Command templates for common CLIs:
 
 Command resolution per role: an explicit `<ROLE>_CMD` value is used; `<ROLE>_CMD=null` disables the role; an absent key falls back to `TEAM_DEFAULT_CMD`. That fallback is why the many specialist preset roles need no per-role keys — set `TEAM_DEFAULT_CMD` once and override only the roles you want on a different model. The three core review-board roles are the exception: a launch fails before any agent starts if one of their commands is `null` or unresolved.
 
+Server operators can keep role commands and `AGENT_ENV_ALLOWLIST` in a
+protected external team config via `STARTUP_FACTORY_TEAM_CONFIG`. See the
+[configuration selection rules](reference/automation.md#team-config-selection).
+
 > ⚠️ **Safety:** these templates use unattended execution modes (`acceptEdits`, `--approve-for-me`, `--yolo`). Codex keeps its workspace-write sandbox and routes approval requests through automatic review. Workers may commit untrusted checkpoints only to task branches; only the integrator writes the feature branch. Every implementer is isolated in its own git worktree — but still run teams on a branch you can throw away, and review the tracker before merging to your main branch.
 
 The contract is intentionally thin: provide the prompt, let the agent read and edit files within its assigned boundary, capture the result, and trust the exit status. Adding another compatible CLI should not require rewriting the orchestration core.
@@ -547,9 +551,22 @@ Startup Factory's protected runner. Enrolled Docker Sandboxes currently
 support OpenAI through their scoped model credential broker.
 [Antigravity CLI setup](https://antigravity.google/docs/getting-started?tab=cli)
 
-After updating Startup Factory to 0.5.0, open `config/team.config.md` inside
-your installed skill. When replacing a legacy `gemini` command, keep its role
-key, such as `REVIEWER_CMD`, and change the value. For the `full-stack`
+For pinned server installs, select a specific `agy` release at or above the
+required version, download the archive for your OS and architecture from its
+**Assets**, and verify the archive against the `sha256` shown for that asset
+before extraction. For example, the 1.5.27 assets include a Linux x64 archive
+and its digest. Confirm the installed version with `agy --version` and use the
+verified binary path in your role command. Set `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+in the service environment and add that name to `AGENT_ENV_ALLOWLIST` so the
+pin survives unattended launches. Legacy Gemini CLI remains an option for
+installations with compatible Gemini Code Assist access. [Antigravity CLI releases](https://github.com/google-antigravity/antigravity-cli/releases) ·
+[1.5.27 archives and SHA-256 digests](https://github.com/google-antigravity/antigravity-cli/releases/expanded_assets/1.5.27) ·
+[Antigravity CLI updater settings](https://antigravity.google/docs/cli/troubleshooting/#resolve-self-updater-locks-and-failures) ·
+[Gemini CLI access and releases](https://github.com/google-gemini/gemini-cli)
+
+Open the team config selected for this installation. When replacing a legacy
+`gemini` command, keep its role key, such as `REVIEWER_CMD`, and change the
+value. For the `full-stack`
 implementer, set this key:
 
 ```text
@@ -636,7 +653,9 @@ and review gates, execution, worktrees, dispatch, integration, and release.
 
 The workflow speaks one generic vocabulary — `[feature]`, `[task]`, `[subtask]`, and configured statuses — while each adapter translates it into the selected tool.
 
-Credentials live in environment variables, never in the config files, and a hosted tracker needs its access wired once. See [`reference/tracker-access.md`](reference/tracker-access.md) for the exact key, scope, and env-var setup per tool.
+Store hosted tracker credentials in the service environment. The tracker access
+guide covers adapter scopes, server config permissions, and versioned JSON
+snapshots. [Tracker access guide](reference/tracker-access.md)
 
 Validated integration packs provide a guided `validate → preview → apply → doctor`
 path for the shipped trackers, exact-commit GitHub Actions evidence, and inactive

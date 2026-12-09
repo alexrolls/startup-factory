@@ -194,6 +194,18 @@ authority_python() {
     PYTHONDONTWRITEBYTECODE=1 "$AUTHORITY_PYTHON" -I -B "$@"
 }
 
+authority_team_config() { # repository
+  local repository="$1"
+  local default_config="$SKILL_DIR/config/team.config.md"
+  if [ -z "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+    printf '%s\n' "$default_config"
+    return
+  fi
+  authority_python "$SKILL_DIR/bin/authority_config.py" policy-source \
+    --default-config "$default_config" --repo "$repository" --skill "$SKILL_DIR" \
+    --label "team config" --ambient "$STARTUP_FACTORY_TEAM_CONFIG"
+}
+
 authority_runtime_python() {
   verify_authority_python || return 1
   if [ $# -gt 0 ]; then

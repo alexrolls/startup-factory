@@ -712,6 +712,7 @@ time.sleep(30)
         broker_environment["STARTUP_FACTORY_LIFECYCLE_STATE_ROOT"] = str(
             self.lifecycle
         )
+        broker_environment["STARTUP_FACTORY_ROLE"] = "ambient-untrusted"
         result = subprocess.run(
             [
                 str(install / "bin" / "process-outbox.sh"),
@@ -730,6 +731,8 @@ time.sleep(30)
         published = (self.repository / feature).read_text(encoding="utf-8")
         self.assertIn("> [design-note]", published)
         self.assertIn("> final package from worker", published)
+        self.assertIn(f" author:agent:{ROLE} -->", published)
+        self.assertNotIn("ambient-untrusted", published)
         self.assertFalse(pending[0].exists())
         replay = subprocess.run(
             [

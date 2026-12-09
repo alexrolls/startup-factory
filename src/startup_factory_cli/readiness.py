@@ -10,7 +10,7 @@ import stat
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .config_values import ConfigValueError, read_config_file, value_for
+from .config_values import ConfigValueError, read_config_file, select_team_config, value_for
 from .installer import InstallerError, verify_installation
 from .project_config import (
     PROJECT_CONFIG_RELATIVE_PATH,
@@ -216,7 +216,7 @@ def _exact_assignments(
     return {key: value_for(parsed, key) for key in requested}
 
 
-def _team_configuration(target: Path) -> tuple[bool, bool, bool]:
+def _team_configuration(team_config: Path) -> tuple[bool, bool, bool]:
     command_keys = (
         "TEAM_LEAD_CMD",
         "PRINCIPAL_ARCHITECT_CMD",
@@ -234,7 +234,7 @@ def _team_configuration(target: Path) -> tuple[bool, bool, bool]:
         "VALIDATE_FORMAT",
         "VALIDATE_SCRIPT",
     )
-    values = _exact_assignments(target / "config/team.config.md", (*runtime_keys, *validation_keys))
+    values = _exact_assignments(team_config, (*runtime_keys, *validation_keys))
     if values is None:
         return False, False, False
     commands_configured = all(values[key] is not None for key in command_keys)
@@ -250,7 +250,7 @@ def _configured_path_value(raw: str | None) -> str | None:
 
 
 def _sandbox_runner_readiness(
-    target: Path, project: Path
+    target: Path, project: Path, team_config: Path | None = None
 ) -> tuple[bool, str, str | None]:
     """Validate the configured runner's structure without executing it."""
 
@@ -263,7 +263,7 @@ def _sandbox_runner_readiness(
         "config/team.config.md. Startup Factory does not ship this runner."
     )
     values = _exact_assignments(
-        target / "config/team.config.md",
+        team_config or target / "config/team.config.md",
         ("AGENT_SANDBOX_ENFORCED", "AGENT_SANDBOX_RUNNER"),
     )
     if values is None:
@@ -401,7 +401,7 @@ def _sandbox_runner_readiness(
 
 
 def _lifecycle_root_readiness(
-    target: Path, project: Path
+    target: Path, project: Path, team_config: Path
 ) -> tuple[bool, str, str | None]:
     """Validate configured lifecycle storage without creating or modifying it."""
 
@@ -411,7 +411,7 @@ def _lifecycle_root_readiness(
         "set its canonical absolute path as BROKER_LIFECYCLE_ROOT in config/team.config.md."
     )
     values = _exact_assignments(
-        target / "config/team.config.md", ("BROKER_LIFECYCLE_ROOT",)
+        team_config, ("BROKER_LIFECYCLE_ROOT",)
     )
     if values is None:
         return False, "BROKER_LIFECYCLE_ROOT is missing or duplicated", remediation
@@ -689,8 +689,13 @@ def diagnose(project: Path, target: Path, *, mode: str) -> DoctorReport:
         )
         return DoctorReport(mode, project, target, tuple(checks))
 
-    team_path = target / "config/team.config.md"
-    team_detected = not team_path.is_symlink() and team_path.is_file()
+    team_error = None
+    try:
+        team_path = select_team_config(project, target, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG"))
+    except ConfigValueError as exc:
+        team_path = None
+        team_error = str(exc)
+    team_detected = team_path is not None and not team_path.is_symlink() and team_path.is_file()
     checks.append(
         ReadinessCheck(
             "team-config.detected",
@@ -698,10 +703,12 @@ def diagnose(project: Path, target: Path, *, mode: str) -> DoctorReport:
             "pass" if team_detected else "fail",
             "team configuration is a regular file"
             if team_detected
-            else "team configuration is missing or unsafe",
+            else team_error or "team configuration is missing or unsafe",
         )
     )
-    commands, validation, broker_configured = _team_configuration(target)
+    commands, validation, broker_configured = (
+        _team_configuration(team_path) if team_path is not None else (False, False, False)
+    )
     checks.append(
         ReadinessCheck(
             "team-runtime.configured",
@@ -729,9 +736,17 @@ def diagnose(project: Path, target: Path, *, mode: str) -> DoctorReport:
             ),
         )
     )
-    sandbox_ready, sandbox_message, sandbox_remediation = _sandbox_runner_readiness(
-        target, project
-    )
+    if team_path is None:
+        sandbox_ready = lifecycle_ready = False
+        sandbox_message = lifecycle_message = "team configuration could not be selected"
+        sandbox_remediation = lifecycle_remediation = None
+    else:
+        sandbox_ready, sandbox_message, sandbox_remediation = _sandbox_runner_readiness(
+            target, project, team_path
+        )
+        lifecycle_ready, lifecycle_message, lifecycle_remediation = _lifecycle_root_readiness(
+            target, project, team_path
+        )
     checks.append(
         ReadinessCheck(
             "sandbox-runner.configured",
@@ -740,9 +755,6 @@ def diagnose(project: Path, target: Path, *, mode: str) -> DoctorReport:
             sandbox_message,
             sandbox_remediation,
         )
-    )
-    lifecycle_ready, lifecycle_message, lifecycle_remediation = (
-        _lifecycle_root_readiness(target, project)
     )
     checks.append(
         ReadinessCheck(

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import project_config
-from .config_values import ConfigValueError, parse_config_bytes, value_for
+from .config_values import ConfigValueError, check_external_team_compatible, parse_config_bytes, value_for
 from .installer import InstallerError
 
 
@@ -212,7 +212,7 @@ def _validate_lifecycle_socket(lifecycle: Path) -> None:
         raise MachineSetupError(
             f"BROKER_LIFECYCLE_ROOT is too long for publication sockets ({length} bytes; must be below 100). "
             "Choose a shorter --state-root before configuring lifecycle state; "
-            "an existing explicit BROKER_LIFECYCLE_ROOT must be shortened in config/team.config.md."
+            "shorten an existing BROKER_LIFECYCLE_ROOT in the selected team configuration."
         )
 
 
@@ -277,6 +277,28 @@ def _write(snapshot: project_config.ProjectConfig, replacement: bytes) -> None:
         os.close(descriptor)
 
 
+def _create_config(path: Path, content: bytes) -> None:
+    parent, absolute, metadata = project_config._open_parent_directory(path)
+    name = None
+    try:
+        _check_directory(metadata, absolute.parent, "team configuration")
+        descriptor, name = project_config._create_temporary_file(parent, absolute.name)
+        try:
+            os.fchmod(descriptor, 0o600)
+            project_config._write_all(descriptor, content)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        # Publish only a complete file and preserve any file a concurrent
+        # provisioner created after we inspected the destination.
+        os.link(name, absolute.name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        os.fsync(parent)
+    finally:
+        if name is not None:
+            os.unlink(name, dir_fd=parent)
+        os.close(parent)
+
+
 @dataclass(frozen=True)
 class SetupResult:
     project: Path
@@ -286,16 +308,13 @@ class SetupResult:
     runtime_path: str
     rewritten_commands: int
     config_changed: bool
+    external_team_config: Path | None
 
 
-def provision(*, skill: Path, project: Path, operator_home: str, caller_path: str, state_root: str | None = None) -> SetupResult:
+def provision(*, skill: Path, project: Path, operator_home: str, caller_path: str, state_root: str | None = None, external_team_config: bool = False) -> SetupResult:
     """Validate a complete plan before provisioning folders or updating config."""
     skill = skill.resolve(strict=True)
     project = project.resolve(strict=True)
-    team = _read(skill / "config/team.config.md")
-    pm = _read(skill / "config/project-management.config.md")
-    values = parse_config_bytes(team.raw, "team configuration")
-    pm_values = parse_config_bytes(pm.raw, "project-management configuration")
     authority = _load_authority(skill)
     try:
         runtime_path = authority.validated_runtime_path(caller_path, project, skill)
@@ -313,6 +332,23 @@ def provision(*, skill: Path, project: Path, operator_home: str, caller_path: st
     for boundary in (project, skill):
         _disjoint(base, boundary, "state root")
     _directory(base, "state root")
+
+    installed_team = skill / "config/team.config.md"
+    external = base / "team.config.md" if external_team_config else None
+    existing_external = external is not None and (external.exists() or external.is_symlink())
+    if existing_external:
+        try:
+            team_path = authority.configured_team_config(project, skill, str(external))
+        except authority.AuthorityConfigError as exc:
+            raise MachineSetupError(str(exc)) from exc
+    else:
+        team_path = installed_team
+    team = _read(team_path)
+    pm = _read(skill / "config/project-management.config.md")
+    values = parse_config_bytes(team.raw, "team configuration")
+    pm_values = parse_config_bytes(pm.raw, "project-management configuration")
+    if external is not None:
+        check_external_team_compatible(values)
 
     agent_home = _absolute(value_for(values, "AGENT_SANDBOX_HOME") or str(base / "h"), "AGENT_SANDBOX_HOME")
     lifecycle = _absolute(value_for(values, "BROKER_LIFECYCLE_ROOT") or str(base / "l"), "BROKER_LIFECYCLE_ROOT")
@@ -404,13 +440,19 @@ def provision(*, skill: Path, project: Path, operator_home: str, caller_path: st
         raise MachineSetupError(str(exc)) from exc
     if markdown is not None:
         _directory(markdown, "MARKDOWN_ROOT", create=True)
-    _write(team, replacement)
-    return SetupResult(project, agent_home, lifecycle, markdown, runtime_path, rewritten, replacement != team.raw)
+    created_config = external is not None and not existing_external
+    if created_config and external is not None:
+        _directory(external.parent, "state root", create=True)
+        _create_config(external, replacement)
+    else:
+        _write(team, replacement)
+    return SetupResult(project, agent_home, lifecycle, markdown, runtime_path, rewritten, created_config or replacement != team.raw, external)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="setup-machine.sh", description="Provision private Startup Factory state and pin configured CLI executables for this machine.")
     parser.add_argument("--state-root", help="absolute external parent for new private CLI home and lifecycle directories")
+    parser.add_argument("--external-team-config", action="store_true", help="provision team.config.md under the state root")
     parser.add_argument("--skip-doctor", action="store_true", help="provision only; CLI login and readiness remain pending")
     parser.add_argument("--skill-dir", required=True, type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--project", required=True, type=Path, help=argparse.SUPPRESS)
@@ -418,14 +460,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--caller-path", required=True, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        result = provision(skill=args.skill_dir, project=args.project, operator_home=args.operator_home, caller_path=args.caller_path, state_root=args.state_root)
+        result = provision(skill=args.skill_dir, project=args.project, operator_home=args.operator_home, caller_path=args.caller_path, state_root=args.state_root, external_team_config=args.external_team_config)
         print(f"Machine setup provisioned for {result.project}")
         print(f"  Agent CLI home: {result.agent_home}")
         print(f"  Broker lifecycle: {result.lifecycle_root}")
         if result.markdown_root is not None:
             print(f"  Markdown tracker: {result.markdown_root}")
         print(f"  CLI role commands pinned: {result.rewritten_commands}")
-        print("  Installed team configuration: " + ("updated" if result.config_changed else "already configured"))
+        if result.external_team_config is not None:
+            print(f"  External team configuration: {result.external_team_config}")
+            print(f"  export STARTUP_FACTORY_TEAM_CONFIG={shlex.quote(str(result.external_team_config))}")
+        else:
+            print("  Installed team configuration: " + ("updated" if result.config_changed else "already configured"))
         if args.skip_doctor:
             launcher = shlex.quote(str(args.skill_dir / "bin/launch-team.sh"))
             print(f"Readiness pending: sign in with {launcher} login, then run {launcher} doctor.")
@@ -433,6 +479,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Running team doctor…", flush=True)
         user = pwd.getpwuid(os.geteuid()).pw_name
         environment = {"PATH": result.runtime_path, "HOME": args.operator_home, "USER": user, "LOGNAME": user, "LANG": "C", "LC_ALL": "C"}
+        if result.external_team_config is not None:
+            environment["STARTUP_FACTORY_TEAM_CONFIG"] = str(result.external_team_config)
         return subprocess.run([str(args.skill_dir / "bin/launch-team.sh"), "doctor"], cwd=result.project, env=environment, check=False).returncode
     except (MachineSetupError, ConfigValueError, InstallerError, OSError) as exc:
         print(f"setup-machine: {exc}", file=sys.stderr)

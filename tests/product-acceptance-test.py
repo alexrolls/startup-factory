@@ -58,6 +58,20 @@ class ProductAcceptanceTest(unittest.TestCase):
         self.assertEqual(result.anchor_task_id, "TASK-1")
         self.assertRegex(result.digest, r"^sha256:[0-9a-f]{64}$")
 
+    def test_markdown_metadata_preserves_revision_order_and_digest(self):
+        data = snapshot()
+        add(data, "TASK-1", approval_body(data), revision="markdown-offset:100")
+        args = dict(feature_id=FEATURE, commit=COMMIT, integration_evidence_digest=EVIDENCE)
+        before = evaluate(data, **args)
+        data["tasks"][1]["comments"][0].update(
+            createdAt="2026-07-14T12:00:00Z", author="agent:product-manager"
+        )
+        self.assertEqual(before, evaluate(data, **args))
+        add(data, "TASK-1", "[product-pushback]\nreason: manual override",
+            revision="markdown-offset:200")
+        with self.assertRaisesRegex(ProductAcceptancePending, "latest.*product-pushback"):
+            evaluate(data, **args)
+
     def test_later_pushback_blocks_earlier_approval(self):
         data = snapshot()
         add(data, "TASK-1", approval_body(data), revision=100)

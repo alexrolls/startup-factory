@@ -585,8 +585,17 @@ def atomic_json(path: Path, value: dict) -> None:
     os.replace(temp, path)
 
 
-def read_teamwork_root() -> str:
-    team_config = (SKILL_DIR / "config" / "team.config.md").resolve()
+def selected_team_config(project: Path, skill: Path) -> Path:
+    try:
+        return authority_resolver().configured_team_config(
+            project, skill, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")
+        ).resolve()
+    except RuntimeError as exc:
+        raise MonitorError(str(exc)) from exc
+
+
+def read_teamwork_root(project: Path) -> str:
+    team_config = selected_team_config(project, SKILL_DIR)
     raw, _ = capture_protected_file(team_config, "team config")
     try:
         value = value_for(parse_config_bytes(raw, "team config"), "TEAMWORK_ROOT")
@@ -957,7 +966,7 @@ def validate_lifecycle_state_root(
     project: Path, values: dict[str, str | None]
 ) -> Path:
     del values  # The resolver re-reads the exact protected config bytes.
-    team_config = (SKILL_DIR / "config" / "team.config.md").resolve()
+    team_config = selected_team_config(project, SKILL_DIR)
     ambient = (
         os.environ.get("STARTUP_FACTORY_LIFECYCLE_STATE_ROOT")
         if "STARTUP_FACTORY_LIFECYCLE_STATE_ROOT" in os.environ
@@ -982,7 +991,7 @@ def validate_team_safety(automation: dict, project: Path) -> Path:
             raise MonitorError(
                 f"{key} is a mandatory autonomous safety invariant and cannot be disabled or omitted"
             )
-    team_config = (SKILL_DIR / "config" / "team.config.md").resolve()
+    team_config = selected_team_config(project, SKILL_DIR)
     try:
         team_config.relative_to(project)
     except ValueError:
@@ -1384,7 +1393,7 @@ def _strict_config_integer(
 def health_runtime_context(project: Path) -> tuple[Path, Path, str, int, int]:
     """Resolve health-only inputs without tracker, workflow, or release preflight."""
     primary, _repository_id = canonical_project_context(project)
-    team_config = (SKILL_DIR / "config" / "team.config.md").resolve()
+    team_config = selected_team_config(primary, SKILL_DIR)
     for boundary in (project, primary):
         try:
             team_config.relative_to(boundary)
@@ -1817,6 +1826,7 @@ def validate_release_handoff(
     policy_sources = {
         "project-management.config.md": pm_config,
         "automation.config.json": automation_config,
+        "team.config.md": selected_team_config(project, source_root),
     }
     captured: dict[str, tuple[bytes, str]] = {}
     for name, relative in snapshot_files.items():
@@ -1835,6 +1845,8 @@ def validate_release_handoff(
         release_env["STARTUP_FACTORY_TEAM_POLICY_SOURCE_ROOT"] = str(source_root)
         release_env["STARTUP_FACTORY_PM_CONFIG"] = str(pm_config)
         release_env["STARTUP_FACTORY_AUTOMATION_CONFIG"] = str(automation_config)
+        if "STARTUP_FACTORY_TEAM_CONFIG" in os.environ:
+            release_env["STARTUP_FACTORY_TEAM_CONFIG"] = str(policy_sources["team.config.md"])
         return (
             isolated_release_command(resolved.parent, resolved),
             str(config_path.resolve()),
@@ -1879,6 +1891,7 @@ def validate_release_handoff(
     release_env["STARTUP_FACTORY_AUTOMATION_CONFIG"] = str(
         snapshot / RELEASE_SNAPSHOT_FILES["automation.config.json"]
     )
+    release_env.pop("STARTUP_FACTORY_TEAM_CONFIG", None)
     return (
         isolated_release_command(
             snapshot / "bin",
@@ -3106,12 +3119,14 @@ def latest_metadata(items: list[dict], key: str) -> tuple[str | None, str | None
         for comment in item.get("comments") or []:
             if not isinstance(comment, dict):
                 continue
+            revision = comment.get("revision")
+            # A Markdown comment can carry an advisory time alongside its file offset.
+            if not (isinstance(revision, str) and revision.startswith("markdown-offset:")):
+                revision = comment.get("updatedAt") or comment.get("createdAt") or revision
             sources.append(
                 (
                     str(comment.get("body") or ""),
-                    comment.get("updatedAt")
-                    or comment.get("createdAt")
-                    or comment.get("revision"),
+                    revision,
                 )
             )
         for text, raw_revision in sources:
@@ -3628,7 +3643,7 @@ def reconcile_run(
         env=env,
         label=f"dispatch for {safe_log_value(feature_id)}",
     )
-    teamwork = read_teamwork_root()
+    teamwork = read_teamwork_root(project)
     team_workspace = repo / teamwork / team
     integrated = all_integrated(team_workspace / "tasks.json")
     current_job = active_release_job(entry, repo, lifecycle_root)
@@ -4189,7 +4204,7 @@ def one_pass(*, dry_run: bool) -> int:
                     "state": previous.get("state"),
                     "deployedAt": previous.get("deployedAt"),
                     "headCommit": start_commit,
-                    "evidenceWorkspace": str(repo / read_teamwork_root() / predecessor_team),
+                    "evidenceWorkspace": str(repo / read_teamwork_root(project) / predecessor_team),
                 })
                 reopened_status = reopen_feature(
                     project, env, feature_id, dry_run=dry_run
@@ -4633,6 +4648,9 @@ def print_cron() -> int:
         )
     automation_root = contained(project, str(config.get("workspaceRoot") or ""), "workspaceRoot")
     log = managed_path(automation_root, "cron.log", label="cron log")
+    team_config_assignment = ""
+    if "STARTUP_FACTORY_TEAM_CONFIG" in os.environ:
+        team_config_assignment = f"STARTUP_FACTORY_TEAM_CONFIG={shlex.quote(str(selected_team_config(project, SKILL_DIR)))} "
     command = (
         "umask 077 && "
         f"mkdir -p {shlex.quote(str(log.parent))} && "
@@ -4640,6 +4658,7 @@ def print_cron() -> int:
         f"STARTUP_FACTORY_PROJECT_ROOT={shlex.quote(str(project))} "
         f"STARTUP_FACTORY_AUTOMATION_CONFIG={shlex.quote(str(config_path))} "
         f"STARTUP_FACTORY_PM_CONFIG={shlex.quote(str(pm_config_path))} "
+        f"{team_config_assignment}"
         f"STARTUP_FACTORY_LIFECYCLE_STATE_ROOT={shlex.quote(str(lifecycle_root))} "
         f"PATH={shlex.quote(ACTIVE_TRUSTED_PATH)} "
         f"{shlex.quote(str(interpreter))} -I -S -E -s {shlex.quote(str(Path(__file__).resolve()))} --once "

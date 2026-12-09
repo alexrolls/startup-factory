@@ -70,20 +70,17 @@ chain is revalidated; user-owned or writable symlinks are rejected. The
 portable template `/usr/bin:/bin` therefore works on both usrmerge Linux and
 platforms whose bash remains only under `/bin`.
 
-`STARTUP_FACTORY_AUTOMATION_CONFIG` and `STARTUP_FACTORY_PM_CONFIG` are the one
-intentional config-path exception: they are service-level inputs selected by
-the scheduler, not task or agent ambient authority. Their values must name
-canonical absolute files outside the target repository whose complete parent
-chains and leaf files are supervisor/root-owned, non-symlink, and protected
-from group/world writes. Shared temporary hierarchies such as `/tmp` and
-`/private/tmp` are rejected even when the selected leaf sits below a private
-child directory. The supervisor propagates the authenticated canonical source
-paths to its authority-bearing children; they reject a missing or mismatched
-path instead of silently substituting bundled policy. Do not forward either
-variable from task processes. Once those files are authenticated, per-operation
-environment values still cannot switch `TRACKER_ADAPTER`, shrink ignored-label
-fencing, or redirect the lifecycle root; they may only repeat the exact
-protected configuration.
+`STARTUP_FACTORY_AUTOMATION_CONFIG`, `STARTUP_FACTORY_PM_CONFIG`, and
+`STARTUP_FACTORY_TEAM_CONFIG` select policy at the scheduler or service level.
+An external file must use its canonical absolute path outside the target
+checkout and the installed skill. The executor or root must own the file and
+its real parent directories, with group and world writes disabled. Shared
+temporary hierarchies such as `/tmp` and `/private/tmp` are rejected even when
+the selected file sits below a private child directory. Set the selectors in
+the trusted service environment. The supervisor passes the authenticated paths
+to the host processes that use them. These processes reject an invalid path
+without falling back to bundled policy. Per-operation environment values can
+only repeat the configured `TRACKER_ADAPTER`, ignored labels, and lifecycle root.
 
 `requireAgentSandbox` and `requireSingleTrackerWriter` are mandatory invariants;
 setting either to false or omitting it is a configuration error. The supervisor
@@ -203,10 +200,36 @@ with a repository-local executor. Before launching it, the supervisor
 descriptor-verifies and snapshots the exact pinned external helper set plus
 deployment config beneath the private external `stateRoot`, then supplies only
 the configured positive environment allowlists. A disabled or absent external
-deployment config launches no executor. That external installation's pinned
+deployment config launches no executor. The selected and pinned
 `team.config.md` and `project-management.config.md` must describe the target
 project's canonical teamwork root and adapter. Never copy production trust pins,
 target state, or credential paths into an agent-editable branch.
+
+## Team config selection
+
+| Condition | File used by dispatch and launch |
+|---|---|
+| `STARTUP_FACTORY_TEAM_CONFIG` is set | The complete protected external file at that path. An invalid or empty value stops the command |
+| The selector is unset | `config/team.config.md` beside the skill entrypoint being invoked, such as the per-target `.claude/skills/startup-factory` install |
+| Dispatch is invoked from a per-target install and a separate shared install also exists | The per-target copy. The shared copy is only the default when you invoke the shared install's entrypoint |
+
+From the target checkout, use the same skill path you invoke for dispatch:
+
+```bash
+bash .claude/skills/startup-factory/bin/setup-machine.sh --external-team-config
+```
+
+Setup writes `team.config.md` under the external state root with mode `0600`
+and prints the `STARTUP_FACTORY_TEAM_CONFIG` assignment. Use `--state-root`
+to choose a protected state root explicitly. Edit the external file for local
+role commands and `AGENT_ENV_ALLOWLIST` names, then set the printed assignment
+in the dispatcher or scheduler environment. Keep secret values in the
+service's credential source. When release policy pins `team.config.md`, the
+pin must match the selected file. For a native protected runner, make the
+selected file readable at the same path inside the runner so task helpers can
+report heartbeats and submit artifacts. Grant read access to that file alone
+and keep the lifecycle and credential directories private. Docker Sandboxes
+uses the team config pinned during enrollment. [Server config access](tracker-access.md#server-config-access)
 
 ## Scope and routing
 
@@ -236,7 +259,8 @@ team-preset: full-stack|deep-backend|deep-frontend|deep-infra|deep-security|deep
 Descriptions are baseline metadata because a tracker record's general
 `updatedAt` does not prove when its description changed. Put every later opt-in,
 disablement, or preset change in a comment carrying the adapter's sortable
-`createdAt`/`updatedAt`/numeric revision (Markdown uses its exported offset).
+`createdAt`/`updatedAt`/numeric revision. Markdown uses its exported offset
+even when the comment also has an advisory timestamp.
 The latest comparable comment wins over the baseline. Missing ordering,
 same-revision conflicts, unknown automation values, and conflicting latest
 values fail closed and receive an idempotent `[escalation]`; they never fall

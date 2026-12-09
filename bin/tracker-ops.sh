@@ -21,6 +21,7 @@
 #   tracker-ops.sh probe          <featureId>                               # minimal read proving access + feature scope
 #   tracker-ops.sh change-token   <featureId>                               # read-side: cheap token that moves when the [feature] changes
 #   tracker-ops.sh export         <featureId> <outfile>                     # read-side: dump the [feature]'s [tasks] as JSON
+#   tracker-ops.sh comments       <taskId> [outfile|-]                      # read-side: dump one task's comments as JSON
 #   tracker-ops.sh scan           <outfile> --status <Status>...            # board-wide normalized discovery
 #   tracker-ops.sh feature-state  <featureId> <Status>                      # set [feature] status (generic name)
 #   tracker-ops.sh feature-reopen <featureId> <Status>                      # PM-supervisor-only terminal→queued reopen
@@ -53,7 +54,7 @@ if [ -n "${STARTUP_FACTORY_PINNED_PYTHON:-}" ]; then
   tracker_python=("$STARTUP_FACTORY_PINNED_PYTHON" -I -B)
 fi
 exec "${tracker_python[@]}" - "$SKILL_DIR" "$@" <<'PYEOF'
-import hashlib, importlib.util, json, os, re, stat, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
+import hashlib, importlib.util, json, os, re, secrets, stat, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -80,7 +81,7 @@ TARGETED_OPERATIONS = {
     'probe', 'change-token', 'state', 'feature-state', 'feature-reopen',
     'task-reopen', 'comment', 'comment-once', 'update-comment', 'upsert-progress',
     'upsert-digest', 'upsert-deployment', 'claim', 'record-denial', 'integrate',
-    'export',
+    'export', 'comments',
 }
 if ARGS and ARGS[0] in TARGETED_OPERATIONS:
     target_arguments = ARGS[1:]
@@ -278,18 +279,23 @@ def sanitize_untrusted(text, limit):
         text = text[:limit].rstrip() + '\n… [truncated for the tracker; the full record stays in protected local logs]'
     return text
 
-def replace_managed_block(text, key, body):
+def replace_managed_block(text, key, body, *, standalone_markers=False):
     """Replace one generated block while preserving all user-authored text."""
     start = '<!-- agent-squad:%s:start -->' % key
     end = '<!-- agent-squad:%s:end -->' % key
     block = '%s\n%s\n%s' % (start, body.rstrip(), end)
-    pattern = re.compile(re.escape(start) + r'.*?' + re.escape(end), re.S)
+    start_pattern, end_pattern = re.escape(start), re.escape(end)
+    if standalone_markers:
+        # A quoted Markdown line can contain marker text as plain comment data.
+        start_pattern, end_pattern = '^' + start_pattern + '$', '^' + end_pattern + '$'
+    pattern = re.compile(start_pattern + r'.*?' + end_pattern, re.M | re.S)
     text = text or ''
     matches = list(pattern.finditer(text))
     # A duplicate or half-written managed block is ambiguous: replacing only
     # one copy would preserve conflicting protocol evidence. Refuse every
     # managed projection until an operator repairs the source.
-    if text.count(start) != text.count(end) or len(matches) != text.count(start):
+    if len(matches) != len(re.findall(start_pattern, text, re.M)) or len(matches) != len(
+            re.findall(end_pattern, text, re.M)):
         die("managed %s block has unmatched markers — andon" % key)
     if len(matches) > 1:
         die("managed %s block is duplicated — andon" % key)
@@ -416,16 +422,21 @@ def normalize_comments(value, context):
         for field in ('createdAt', 'updatedAt'):
             if comment[field] is not None and not isinstance(comment[field], str):
                 die("%s %s must be a timestamp string or null — andon" % (cctx, field))
-        if ADAPTER == 'Markdown':
-            if comment['createdAt'] is not None or comment['updatedAt'] is not None:
-                die("%s Markdown timestamps must be null; use revision — andon" % cctx)
-        elif not comment['createdAt'] or not comment['updatedAt']:
-            die("%s remote comment omits createdAt/updatedAt — andon" % cctx)
-        effective = comment['updatedAt'] or comment['createdAt'] or comment['revision']
-        order.append((sortable_value(effective, cctx), comment['id']))
         # revision is mandatory independently of the effective timestamp; it
         # is consumed by gate logic and must never be an incidental null.
-        sortable_value(comment['revision'], cctx + ' revision')
+        revision_order = sortable_value(comment['revision'], cctx + ' revision')
+        if ADAPTER == 'Markdown':
+            if comment['updatedAt'] is not None:
+                die("%s Markdown updatedAt must be null; use revision — andon" % cctx)
+            if (comment['createdAt'] is not None and
+                    sortable_value(comment['createdAt'], cctx + ' createdAt')[0] != 1):
+                die("%s Markdown createdAt must be a timestamp or null — andon" % cctx)
+            effective_order = revision_order
+        else:
+            if not comment['createdAt'] or not comment['updatedAt']:
+                die("%s remote comment omits createdAt/updatedAt — andon" % cctx)
+            effective_order = sortable_value(comment['updatedAt'], cctx)
+        order.append((effective_order, comment['id']))
         normalized.append(comment)
     if order != sorted(order):
         die("%s comments are not deterministically oldest-first — andon" % context)
@@ -836,6 +847,16 @@ class Linear:
 
     def current_labels(self, task_id):
         return [item['name'] for item in self.issue_connection(task_id, 'labels')]
+
+    def read_task_comments(self, task_id):
+        scope = PM_CONFIG.get('LINEAR_DEFAULT_TEAM')
+        if scope:
+            issue = self.issue(task_id)
+            if issue['team']['id'] != self.resolve_team(scope)['id']:
+                die("Linear issue %s is outside configured team '%s' — andon" % (task_id, scope))
+            task_id = issue['id']
+        return {'comments': self.normalize_comments(self.issue_connection(task_id, 'comments')),
+                'labels': self.current_labels(task_id)}
 
     def integration_comment_exists(self, task_id, commit):
         return self.comment_exists(task_id, 'Integrated: commit %s.' % commit)
@@ -1271,6 +1292,22 @@ class Jira:
             return self.comments(task_id)
         return self.sort_comments(list(rows))
 
+    @staticmethod
+    def normalize_comments(rows):
+        return [{'id': c.get('id'), 'body': adf_text(c.get('body')),
+                 'createdAt': c.get('created'), 'updatedAt': c.get('updated'),
+                 'revision': c.get('updated'),
+                 'author': (c.get('author') or {}).get('accountId') or (c.get('author') or {}).get('displayName')}
+                for c in rows]
+
+    def read_task_comments(self, task_id):
+        project_key, task_issue_type = self.resolve_scope()
+        issue = self.api('/rest/api/3/issue/%s?fields=project,issuetype,comment,labels' %
+                         urllib.parse.quote(task_id, safe=''))
+        fields = self.scoped_issue_fields(issue, project_key, task_issue_type, "Jira task comments")
+        return {'comments': self.normalize_comments(self.inline_comments(issue['key'], fields)),
+                'labels': fields.get('labels', [])}
+
     def search_all(self, jql, fields):
         # Jira's enhanced search is a scrolling/token API. The legacy
         # /rest/api/3/search startAt endpoint is being removed and can produce
@@ -1420,11 +1457,7 @@ class Jira:
                           'status': generic_of(raw), 'statusRaw': raw,
                           'assignee': (f.get('assignee') or {}).get('displayName'),
                           'description': adf_text(f.get('description')),
-                          'comments': [{'id': c.get('id'), 'body': adf_text(c.get('body')),
-                                        'createdAt': c.get('created'), 'updatedAt': c.get('updated'),
-                                        'revision': c.get('updated'),
-                                        'author': (c.get('author') or {}).get('accountId') or (c.get('author') or {}).get('displayName')}
-                                       for c in comments],
+                          'comments': self.normalize_comments(comments),
                           'blockedBy': blocked_by, 'labels': f.get('labels') or [],
                           'updatedAt': f.get('updated'), 'revision': f.get('updated')})
         return tasks
@@ -1460,11 +1493,7 @@ class Jira:
                 'status': generic_of(raw), 'statusRaw': raw,
                 'assignee': (f.get('assignee') or {}).get('displayName'),
                 'description': adf_text(f.get('description')), 'blockedBy': blocked_by,
-                'comments': [{'id': c.get('id'), 'body': adf_text(c.get('body')),
-                              'createdAt': c.get('created'), 'updatedAt': c.get('updated'),
-                              'revision': c.get('updated'),
-                              'author': (c.get('author') or {}).get('accountId') or (c.get('author') or {}).get('displayName')}
-                             for c in comments],
+                'comments': self.normalize_comments(comments),
                 'labels': f.get('labels') or [], 'updatedAt': f.get('updated'), 'revision': f.get('updated'),
             })
         return items
@@ -1767,6 +1796,26 @@ class GitHubIssues:
         return sorted(comments, key=lambda comment:
                       (comment['updated_at'], str(comment['id'])))
 
+    @staticmethod
+    def normalize_comments(rows):
+        return [{'id': c.get('id'), 'body': c['body'],
+                 'createdAt': c.get('created_at'), 'updatedAt': c.get('updated_at'),
+                 'revision': c.get('updated_at'), 'author': (c.get('user') or {}).get('login')}
+                for c in rows]
+
+    def read_task_comments(self, task_id):
+        if not re.fullmatch(r'[1-9][0-9]*', task_id):
+            die("GitHub taskId must be a positive issue number — andon")
+        try:
+            issue = json.loads(self.raw_gh('api', 'repos/%s/issues/%s' % (self.repo_name(), task_id)))
+        except ValueError:
+            die("GitHub issue %s returned invalid JSON — andon" % task_id)
+        if (not isinstance(issue, dict) or str(issue.get('number')) != task_id or
+                'pull_request' in issue or not isinstance(issue.get('labels'), list)):
+            die("GitHub task comments require a matching issue with readable labels — andon")
+        return {'comments': self.normalize_comments(self.issue_comments(task_id)),
+                'labels': self.issue_label_names(issue)}
+
     def issue_blocked_by(self, task_id):
         """Exhaust GitHub's first-class issue-dependency connection."""
         repo = self.repo_name()
@@ -1872,11 +1921,7 @@ class GitHubIssues:
                           'status': generic, 'statusRaw': raw_status,
                           'assignee': self.primary_assignee(i),
                           'description': i.get('body'),
-                          'comments': [{'id': c.get('id'), 'body': c['body'],
-                                        'createdAt': c.get('created_at'), 'updatedAt': c.get('updated_at'),
-                                        'revision': c.get('updated_at'),
-                                        'author': (c.get('user') or {}).get('login')}
-                                       for c in comments],
+                          'comments': self.normalize_comments(comments),
                           'blockedBy': blocked_by, 'labels': labels,
                           'updatedAt': i.get('updated_at'), 'revision': i.get('updated_at')})
         return tasks
@@ -1897,16 +1942,23 @@ class GitHubIssues:
                 'taskId': i['number'], 'title': i['title'], 'status': generic, 'statusRaw': raw_status,
                 'assignee': self.primary_assignee(i),
                 'description': i.get('body'), 'blockedBy': blocked_by,
-                'comments': [{'id': c.get('id'), 'body': c.get('body'),
-                              'createdAt': c.get('created_at'), 'updatedAt': c.get('updated_at'),
-                              'revision': c.get('updated_at'),
-                              'author': (c.get('user') or {}).get('login')} for c in comments],
+                'comments': self.normalize_comments(comments),
                 'labels': labels, 'updatedAt': i.get('updated_at'),
                 'revision': i.get('updated_at'),
             })
         return items
 
 class Markdown:
+    ROLE_PATTERN = r'[a-z0-9-]{1,80}'
+    COMMENT_METADATA = (
+        r'<!-- agent-squad:comment-revision:(?P<created>[0-9]+)'
+        r'(?: author:(?P<author>agent:' + ROLE_PATTERN + r'))? -->'
+    )
+    COMMENT_BLOCK = re.compile(
+        r'^(?:' + COMMENT_METADATA + r'\n)?(?P<body>(?:> [^\n]*(?:\n|$))+)',
+        re.M,
+    )
+
     def __init__(self):
         configured = PM_CONFIG.get('MARKDOWN_ROOT') or '.workspace/task-manager'
         project_root = os.environ.get('TRACKER_PROJECT_ROOT') or os.getcwd()
@@ -2090,10 +2142,15 @@ class Markdown:
         return 'managed-progress-' + hashlib.sha256(identity.encode()).hexdigest()[:20]
 
     @staticmethod
-    def next_comment_revision(text):
-        existing = [int(value) for value in re.findall(
-            r'<!-- agent-squad:comment-revision:([0-9]+) -->', text)]
-        return max([time.time_ns()] + [value + 1 for value in existing])
+    def comment_created_at(revision):
+        if revision is None or len(revision) > 21:
+            return None
+        seconds, nanos = divmod(int(revision), 1_000_000_000)
+        try:
+            stamp = datetime.fromtimestamp(seconds, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+        return stamp.replace(microsecond=nanos // 1000).isoformat(timespec='microseconds')
 
     def section_pattern(self, num):
         return re.compile(r'^(## %s .*?)\[([^\]]+)\][ \t]*$' % re.escape(num), re.M)
@@ -2155,7 +2212,7 @@ class Markdown:
             die("task %s in %s has no '**Assignee:**' line — andon" % (num, path))
         self.save(path, text[:m.end()] + new_section + (rest[nxt.start():] if nxt else ''))
 
-    def comment(self, task_id, body):
+    def comment(self, task_id, body, *, author_role=None):
         path, num = self.split_task_id(task_id)
         text = self.load(path)
         m = self.section_pattern(num).search(text)
@@ -2185,7 +2242,11 @@ class Markdown:
         rest = text[m.end():]
         nxt = re.search(r'^## ', rest, re.M)
         insert_at = m.end() + (nxt.start() if nxt else len(rest))
-        revision = '<!-- agent-squad:comment-revision:%d -->' % self.next_comment_revision(text)
+        author = ''
+        if author_role and re.fullmatch(self.ROLE_PATTERN, author_role):
+            role = protect_outbound_ticket_text(author_role, 'comment-author-role', structural=True)
+            author = ' author:agent:' + role
+        revision = '<!-- agent-squad:comment-revision:%d%s -->' % (time.time_ns(), author)
         block = text[:insert_at].rstrip('\n') + '\n\n' + revision + '\n' + quoted + '\n\n'
         self.save(path, block + text[insert_at:].lstrip('\n'))
 
@@ -2201,10 +2262,9 @@ class Markdown:
         rest = text[m.end():]
         nxt = re.search(r'^## ', rest, re.M)
         section = rest[:nxt.start()] if nxt else rest
-        quoted = ('<!-- agent-squad:comment-revision:%d -->\n' %
-                  self.next_comment_revision(text))
+        quoted = '<!-- agent-squad:comment-revision:%d -->\n' % time.time_ns()
         quoted += '\n'.join('> ' + line for line in body.splitlines())
-        updated = replace_managed_block(section, 'progress', quoted)
+        updated = replace_managed_block(section, 'progress', quoted, standalone_markers=True)
         self.save(path, text[:m.end()] + updated + (rest[nxt.start():] if nxt else ''))
         return self.progress_comment_id(path, num)
 
@@ -2214,7 +2274,8 @@ class Markdown:
         head = text[:first_task.start()] if first_task else text
         tail = text[first_task.start():] if first_task else ''
         quoted = '\n'.join('> ' + line for line in body.splitlines())
-        self.save(feature_id, replace_managed_block(head, 'digest', quoted).rstrip() + '\n\n' + tail.lstrip())
+        updated = replace_managed_block(head, 'digest', quoted, standalone_markers=True)
+        self.save(feature_id, updated.rstrip() + '\n\n' + tail.lstrip())
 
     def upsert_deployment(self, feature_id, body):
         text = self.load(feature_id)
@@ -2222,7 +2283,8 @@ class Markdown:
         head = text[:first_task.start()] if first_task else text
         tail = text[first_task.start():] if first_task else ''
         quoted = '\n'.join('> ' + line for line in body.splitlines())
-        self.save(feature_id, replace_managed_block(head, 'deployment', quoted).rstrip() + '\n\n' + tail.lstrip())
+        updated = replace_managed_block(head, 'deployment', quoted, standalone_markers=True)
+        self.save(feature_id, updated.rstrip() + '\n\n' + tail.lstrip())
 
     def current_feature_status(self, feature_id):
         match = re.search(r'^# .*?\[([^\]]+)\][ \t]*$', self.load(feature_id), re.M)
@@ -2238,21 +2300,30 @@ class Markdown:
         raw = feature_tool_value(status).strip('[]')
         self.save(feature_id, pattern.sub(lambda m: '%s[%s]' % (m.group(1), raw), text, count=1))
 
-    def export(self, feature_id):
+    def read_task_comments(self, task_id):
+        feature_id, task_number = self.split_task_id(task_id)
+        tasks = self.export(feature_id, task_number=task_number)
+        if len(tasks) != 1:
+            die("Markdown task %s must have exactly one matching task header — andon" % task_id)
+        return {'comments': tasks[0]['comments'], 'labels': tasks[0]['labels']}
+
+    def export(self, feature_id, *, task_number=None):
         text = self.load(feature_id)
         tasks = []
         for m in re.finditer(r'^## (\d+) (.*?)\[([^\]]+)\][ \t]*$', text, re.M):
             num, title, raw = m.group(1), m.group(2).strip(), '[%s]' % m.group(3)
+            if task_number is not None and task_number != num:
+                continue
             rest = text[m.end():]
             nxt = re.search(r'^## ', rest, re.M)
             section = rest[:nxt.start()] if nxt else rest
-            progress_start = '<!-- agent-squad:progress:start -->'
-            progress_end = '<!-- agent-squad:progress:end -->'
+            progress_start = r'^<!-- agent-squad:progress:start -->$'
+            progress_end = r'^<!-- agent-squad:progress:end -->$'
             progress_pattern = re.compile(
-                re.escape(progress_start) + r'.*?' + re.escape(progress_end), re.S)
+                progress_start + r'.*?' + progress_end, re.M | re.S)
             progress_matches = list(progress_pattern.finditer(section))
-            if (section.count(progress_start) != section.count(progress_end) or
-                    len(progress_matches) != section.count(progress_start)):
+            if (len(progress_matches) != len(re.findall(progress_start, section, re.M)) or
+                    len(progress_matches) != len(re.findall(progress_end, section, re.M))):
                 die("Markdown task %s has unmatched managed progress markers — andon" % num)
             if len(progress_matches) > 1:
                 die("Markdown task %s has duplicate managed progress blocks — andon" % num)
@@ -2263,31 +2334,9 @@ class Markdown:
                           for n in bb.group(1).split(',') if n.strip()] if bb else []
             labels = ([label.strip() for label in lm.group(1).split(',') if label.strip()]
                       if lm and lm.group(1).strip() not in ('-', '—') else [])
-            _blocks, _cur, _cur_revision, _offset = [], [], None, 0
-            for _raw_line in section.splitlines(keepends=True):
-                _l = _raw_line.rstrip('\r\n')
-                _q = re.match(r'^> (.*)$', _l)
-                if _q:
-                    if _cur_revision is None:
-                        # Markdown is append-only and has no authenticated edit
-                        # timestamp. Position inside the task section is therefore
-                        # its one authoritative total order. In particular, a manually
-                        # appended finding must remain newer than earlier
-                        # adapter-written comments whose private revision marker
-                        # may contain a much larger nanosecond value.
-                        _cur_revision = _offset
-                    _cur.append(_q.group(1))
-                elif _cur:
-                    _b = '\n'.join(_cur).strip()
-                    if _b: _blocks.append((_b, _cur_revision))
-                    _cur, _cur_revision = [], None
-                _offset += len(_raw_line)
-            if _cur:
-                _b = '\n'.join(_cur).strip()
-                if _b: _blocks.append((_b, _cur_revision))
             description_lines, managed = [], False
             for _l in section.split('\n'):
-                if re.fullmatch(r'<!-- agent-squad:comment-revision:[0-9]+ -->', _l):
+                if re.fullmatch(self.COMMENT_METADATA, _l):
                     continue
                 if _l.startswith('<!-- agent-squad:') and _l.endswith(':start -->'):
                     managed = True
@@ -2301,22 +2350,24 @@ class Markdown:
                 description_lines.append(_l)
             description = re.sub(r'\n{3,}', '\n\n', '\n'.join(description_lines)).strip()
             comments = []
-            for _comment_index, (_b, _revision) in enumerate(_blocks, start=1):
-                _comment_id = (
-                    self.progress_comment_id(feature_id, num) if _b.startswith('[progress]')
+            for block in self.COMMENT_BLOCK.finditer(section):
+                body = '\n'.join(line[2:] for line in block.group('body').rstrip('\n').split('\n')).strip()
+                if not body:
+                    continue
+                comment_id = (
+                    self.progress_comment_id(feature_id, num) if body.startswith('[progress]')
                     else 'markdown-comment-%s-%d-%s' % (
-                        num, _comment_index, hashlib.sha256(_b.encode()).hexdigest()[:12]
+                        num, len(comments) + 1, hashlib.sha256(body.encode()).hexdigest()[:12]
                     )
                 )
+                # File position orders comments, including manual replies that
+                # have no timestamp or whose timestamp differs from file order.
                 comments.append({
-                    'id': _comment_id, 'body': _b, 'createdAt': None,
-                    'updatedAt': None, 'revision': 'markdown-offset:%s' % _revision,
-                    'author': None,
+                    'id': comment_id, 'body': body,
+                    'createdAt': self.comment_created_at(block['created']),
+                    'updatedAt': None, 'revision': 'markdown-offset:%s' % block.start('body'),
+                    'author': block['author'],
                 })
-            comments.sort(key=lambda comment: (
-                sortable_value(comment['revision'],
-                               "Markdown task %s comment" % num),
-                comment['id']))
             tasks.append({'taskId': '%s#%s' % (feature_id, num), 'title': title,
                           'status': generic_of(raw), 'statusRaw': raw,
                           'assignee': (am.group(1).strip() if am and am.group(1).strip() not in ('-', '—') else None),
@@ -2558,6 +2609,11 @@ def op_task_reopen(args):
             (target_name, observed))
     print("%s reopened [%s] → [%s]" % (task_id, current_name, target_name))
 
+def post_comment(task_id, body):
+    if ADAPTER == 'Markdown':
+        return backend.comment(task_id, body, author_role=os.environ.get('STARTUP_FACTORY_ROLE'))
+    return backend.comment(task_id, body)
+
 def op_comment(args):
     if len(args) not in (1, 2):
         die("usage: comment <taskId> [bodyfile]  (no file / '-' = stdin)")
@@ -2567,7 +2623,7 @@ def op_comment(args):
         print("tracker-ops: warning — comment body exceeds the 50-line budget "
               "(protocol: move detail to <TEAMWORK_ROOT>/<team>/artifacts/ and cite the path)",
               file=sys.stderr)
-    cid = backend.comment(args[0], body)
+    cid = post_comment(args[0], body)
     print("comment added to %s%s" % (args[0], " (id: %s)" % cid if cid else ""))
 
 def op_comment_once(args):
@@ -2584,7 +2640,7 @@ def op_comment_once(args):
         body += "\n\n" + token
     body = protect_outbound_ticket_text(body, 'comment-body')
     if not backend.comment_exists(task_id, token):
-        backend.comment(task_id, body)
+        post_comment(task_id, body)
     print("comment delivery %s recorded on %s" % (delivery_id, task_id))
 
 def op_update_comment(args):
@@ -2780,6 +2836,76 @@ def op_integrate(args):
         backend.comment(task_id, body)
     print("%s → [%s] (commit %s)" % (task_id, term['name'], commit))
 
+def dump_snapshot(payload, stream):
+    json.dump(payload, stream, indent=2, ensure_ascii=False)
+    stream.write('\n')
+
+def write_json_snapshot(outfile, payload):
+    destination = Path(outfile)
+    temporary = None
+    try:
+        # Preserve the discard sink used by callers validating an export.
+        if os.path.abspath(outfile) == os.devnull:
+            flags = os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+            with os.fdopen(os.open(outfile, flags), 'w', encoding='utf-8') as stream:
+                if not stat.S_ISCHR(os.fstat(stream.fileno()).st_mode):
+                    die("snapshot discard sink is not a character device — andon")
+                dump_snapshot(payload, stream)
+            return
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            previous = os.lstat(outfile)
+        except FileNotFoundError:
+            previous = None
+        if previous is not None and not stat.S_ISREG(previous.st_mode):
+            die("snapshot output '%s' must be a regular file — andon" % outfile)
+
+        candidate = destination.parent / ('.tracker-snapshot-%s.tmp' % secrets.token_hex(16))
+        mode = 0o666 if previous is None else 0o600
+        descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        temporary = candidate
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+            dump_snapshot(payload, stream)
+            if previous is not None:
+                stream.flush()
+                descriptor = stream.fileno()
+                current = os.fstat(descriptor)
+                owner = previous.st_uid if current.st_uid != previous.st_uid else -1
+                group = previous.st_gid if current.st_gid != previous.st_gid else -1
+                if owner != -1 or group != -1:
+                    os.fchown(descriptor, owner, group)
+                os.fchmod(descriptor, previous.st_mode & 0o777)
+        os.replace(temporary, outfile)
+        temporary = None
+    except (OSError, UnicodeError) as exc:
+        die("cannot write snapshot '%s': %s — andon" % (outfile, exc))
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+def op_comments(args):
+    if len(args) not in (1, 2):
+        die("usage: comments <taskId> [outfile|-]")
+    task_id = args[0]
+    outfile = args[1] if len(args) == 2 else '-'
+    read = getattr(backend, 'read_task_comments', None)
+    if not callable(read):
+        die("adapter '%s' has no task comments operation; use feature export — andon" % ADAPTER)
+    record = read(task_id)
+    if not isinstance(record, dict) or not {'labels', 'comments'}.issubset(record):
+        die("adapter returned malformed task comments — andon")
+    context = "task comments for %s" % task_id
+    labels = normalize_string_list(record['labels'], 'labels', context)
+    if task_has_ignored_label({'labels': labels}, ignored_task_labels_from_environment()):
+        die("task %s is excluded by the configured ignored-label policy — andon" % task_id)
+    payload = {'schemaVersion': 1, 'adapter': ADAPTER, 'taskId': task_id,
+               'comments': normalize_comments(record['comments'], context)}
+    if outfile == '-':
+        dump_snapshot(payload, sys.stdout)
+    else:
+        write_json_snapshot(outfile, payload)
+
 def op_export(args):
     if len(args) != 2:
         die("usage: export <featureId> <outfile>")
@@ -2800,12 +2926,10 @@ def op_export(args):
             continue
         normalized.append(value)
     tasks = normalized
-    payload = {'featureId': feature_id, 'adapter': ADAPTER,
+    payload = {'schemaVersion': 1, 'featureId': feature_id, 'adapter': ADAPTER,
                'exportedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                'tasks': tasks}
-    with open(outfile, 'w') as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-        f.write('\n')
+    write_json_snapshot(outfile, payload)
     print("exported %d [tasks] of %s to %s" % (len(tasks), feature_id, outfile))
 
 def op_scan(args):
@@ -2847,16 +2971,10 @@ def op_scan(args):
         'scannedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'statuses': statuses, 'items': normalized, 'orphans': orphans,
     }
-    text = json.dumps(payload, indent=2, ensure_ascii=False) + '\n'
     if outfile == '-':
-        sys.stdout.write(text)
+        dump_snapshot(payload, sys.stdout)
     else:
-        parent = os.path.dirname(os.path.abspath(outfile))
-        os.makedirs(parent, exist_ok=True)
-        temp = outfile + '.tmp.%d' % os.getpid()
-        with open(temp, 'w') as f:
-            f.write(text)
-        os.replace(temp, outfile)
+        write_json_snapshot(outfile, payload)
         print("scanned %d [tasks] (%d orphaned) to %s" % (len(normalized), len(orphans), outfile))
 
 OPS = {'probe': op_probe, 'change-token': op_change_token, 'state': op_state, 'comment': op_comment, 'comment-once': op_comment_once, 'update-comment': op_update_comment,
@@ -2864,8 +2982,8 @@ OPS = {'probe': op_probe, 'change-token': op_change_token, 'state': op_state, 'c
        'upsert-deployment': op_upsert_deployment, 'feature-state': op_feature_state,
        'feature-reopen': op_feature_reopen, 'task-reopen': op_task_reopen,
        'claim': op_claim, 'record-denial': op_record_denial, 'integrate': op_integrate,
-       'export': op_export, 'scan': op_scan}
+       'export': op_export, 'scan': op_scan, 'comments': op_comments}
 if not ARGS or ARGS[0] not in OPS:
-    die("usage: tracker-ops.sh {probe|change-token|state|feature-state|feature-reopen|task-reopen|comment|comment-once|update-comment|upsert-progress|upsert-digest|upsert-deployment|claim|record-denial|integrate|export|scan} ...")
+    die("usage: tracker-ops.sh {probe|change-token|state|feature-state|feature-reopen|task-reopen|comment|comments|comment-once|update-comment|upsert-progress|upsert-digest|upsert-deployment|claim|record-denial|integrate|export|scan} ...")
 OPS[ARGS[0]](ARGS[1:])
 PYEOF

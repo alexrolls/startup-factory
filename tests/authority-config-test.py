@@ -243,6 +243,50 @@ class AuthorityConfigTest(unittest.TestCase):
         finally:
             shared.unlink(missing_ok=True)
 
+    def test_external_team_source_replaces_default_and_rejects_unsafe_paths(self) -> None:
+        default = self.skill / "config" / "team.config.md"
+        self.assertEqual(AUTHORITY.configured_team_config(self.repository, self.skill), default)
+        external = self.root / "team.config.md"
+        external.write_text('TEAM_LEAD_CMD="true"\n', encoding="utf-8")
+        external.chmod(0o600)
+        self.assertEqual(
+            AUTHORITY.configured_team_config(self.repository, self.skill, str(external)),
+            external,
+        )
+
+        repo_file = self.repository / "team.config.md"
+        repo_file.write_bytes(external.read_bytes())
+        default.parent.mkdir()
+        default.write_bytes(external.read_bytes())
+        symlink = external.with_name("symlink.md")
+        symlink.symlink_to(external)
+        for path, error in (
+            ("", "absolute normalized"),
+            (str(external) + "/", "absolute normalized"),
+            (str(external.with_name("missing.md")), "unavailable"),
+            (str(symlink), "canonical non-symlink"),
+            (str(repo_file), "disjoint from the repository"),
+            (str(default), "disjoint from the installed skill"),
+        ):
+            with self.subTest(path=path), self.assertRaisesRegex(AuthorityConfigError, error):
+                AUTHORITY.configured_team_config(self.repository, self.skill, path)
+        external.chmod(0o660)
+        with self.assertRaisesRegex(AuthorityConfigError, "not group/world-writable"):
+            AUTHORITY.configured_team_config(self.repository, self.skill, str(external))
+
+    def test_external_team_source_cannot_change_enrolled_docker_configuration(self) -> None:
+        default = self.skill / "config" / "team.config.md"
+        default.parent.mkdir()
+        external = self.root / "team.config.md"
+        for bundled_backend, external_backend in (
+            ("docker-sandboxes", "protected-runner"),
+            ("protected-runner", "docker-sandboxes"),
+        ):
+            default.write_text(f"AGENT_EXECUTION_BACKEND={bundled_backend}\n", encoding="utf-8")
+            external.write_text(f"AGENT_EXECUTION_BACKEND={external_backend}\n", encoding="utf-8")
+            with self.assertRaisesRegex(AuthorityConfigError, "Docker Sandboxes requires its enrolled team config"):
+                AUTHORITY.configured_team_config(self.repository, self.skill, str(external))
+
     def test_runtime_path_filters_unavailable_and_untrusted_entries(self) -> None:
         repository_bin = self.repository / "bin"
         repository_bin.mkdir()

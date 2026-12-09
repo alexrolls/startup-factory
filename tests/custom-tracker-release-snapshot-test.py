@@ -32,7 +32,7 @@ def digest(path: Path) -> str:
 
 pm_agent = load_module(ROOT / "bin" / "pm-agent.py", "custom_tracker_pm_agent_test")
 
-with tempfile.TemporaryDirectory() as raw_tmp:
+with tempfile.TemporaryDirectory(prefix=".sf-release-snapshot-", dir=ROOT) as raw_tmp:
     tmp = Path(raw_tmp).resolve()
     skill = tmp / "protected-skill"
     project = tmp / "project"
@@ -72,14 +72,18 @@ with tempfile.TemporaryDirectory() as raw_tmp:
     )
     automation["ignoredTaskLabels"] = ["manual-only"]
     external_automation_config.write_text(json.dumps(automation, sort_keys=True))
+    external_team_config = policy_root / "team.config.md"
+    external_team_config.write_text("TEAMWORK_ROOT=.machine-teamwork\n")
     external_pm_config.chmod(0o600)
     external_automation_config.chmod(0o600)
+    external_team_config.chmod(0o600)
     trusted = {
         name: digest(skill / relative)
         for name, relative in snapshot_files.items()
     }
     trusted["project-management.config.md"] = digest(external_pm_config)
     trusted["automation.config.json"] = digest(external_automation_config)
+    trusted["team.config.md"] = digest(external_team_config)
 
     state_root = tmp / "supervisor-state"
     state_root.mkdir(mode=0o700)
@@ -91,7 +95,7 @@ with tempfile.TemporaryDirectory() as raw_tmp:
         "stateRoot": str(state_root),
         "planningEnvironmentAllowlist": [],
         "trackerEnvironmentAllowlist": ["TRACKER_ADAPTER"],
-        "environmentAllowlist": [],
+        "environmentAllowlist": ["STARTUP_FACTORY_TEAM_CONFIG"],
         "trustedCodeDigests": trusted,
         "timeoutsSeconds": {
             "plan": 1,
@@ -116,6 +120,7 @@ with tempfile.TemporaryDirectory() as raw_tmp:
         os.environ["STARTUP_FACTORY_AUTOMATION_CONFIG"] = str(
             external_automation_config
         )
+        os.environ["STARTUP_FACTORY_TEAM_CONFIG"] = str(external_team_config)
         command, observed_config, release_environment = pm_agent.validate_release_handoff(
             project,
             pm_config_path=external_pm_config,
@@ -139,6 +144,8 @@ with tempfile.TemporaryDirectory() as raw_tmp:
     assert Path(
         release_environment["STARTUP_FACTORY_AUTOMATION_CONFIG"]
     ).read_bytes() == external_automation_config.read_bytes()
+    assert "STARTUP_FACTORY_TEAM_CONFIG" not in release_environment
+    assert (supervisor_snapshot / "config/team.config.md").read_bytes() == external_team_config.read_bytes()
     snapshotted_backend = supervisor_snapshot / custom_relative
     assert snapshotted_backend.read_bytes() == custom_backend.read_bytes()
     assert stat.S_IMODE(snapshotted_backend.stat().st_mode) == 0o400
@@ -160,6 +167,7 @@ with tempfile.TemporaryDirectory() as raw_tmp:
             project,
         )
         assert captured[custom_key] == custom_backend.read_bytes()
+        assert captured["team.config.md"] == external_team_config.read_bytes()
         executor_state = tmp / "executor-state"
         executor_state.mkdir(mode=0o700)
         materialized = release_feature.materialize_trusted_code(

@@ -97,6 +97,11 @@ if [ "$authenticated_launch" = yes ]; then
 else
   repo="$current_repo"
 fi
+if [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+  CONFIG="$(python3 -I -B "$SKILL_DIR/bin/authority_config.py" policy-source \
+    --default-config "$CONFIG" --repo "$repo" --skill "$SKILL_DIR" \
+    --label "team config" --ambient "$STARTUP_FACTORY_TEAM_CONFIG")" || exit 1
+fi
 root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 workspace="$(python3 "$SKILL_DIR/bin/teamwork-path.py" workspace --repo "$repo" --root "$root" --team "$team")"
 if [ "$authenticated_launch" = yes ]; then

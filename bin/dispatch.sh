@@ -32,7 +32,6 @@ for path in sys.argv[1:]:
 if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
 print("\x1f".join(v))' "$@"
 }
-CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
 REPO_ROOT="$(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
@@ -40,8 +39,10 @@ REPO_ROOT="$(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
 
 die() { echo "dispatch: $*" >&2; exit 1; }
 
-# Autonomous authority is selected by installed configuration. Scheduler
-# environment values may only repeat the exact configured values.
+CONFIG="$(authority_team_config "$REPO_ROOT")" || die "team configuration is unavailable"
+
+# Scheduler overrides may select protected files. Values derived from those
+# files may only be repeated exactly in the environment.
 authority_args=(policy-source --default-config "$DEFAULT_PM_CONFIG" --repo "$REPO_ROOT" --skill "$SKILL_DIR" --label "project-management config")
 [ -z "${STARTUP_FACTORY_PM_CONFIG+x}" ] \
   || authority_args+=(--ambient "$STARTUP_FACTORY_PM_CONFIG")

@@ -440,6 +440,18 @@ class ReviewEvidenceTest(unittest.TestCase):
         )
         self.assertRegex(result, r"^sha256:[0-9a-f]{64}$")
 
+    def test_markdown_display_fields_do_not_change_receipt_evidence(self):
+        data = approved_snapshot()
+        comments = data["tasks"][0]["comments"]
+        for offset, comment in enumerate(comments):
+            comment.update(revision=f"markdown-offset:{offset}", author=None,
+                           createdAt=None, updatedAt=None)
+        args = dict(base=BASE, head=HEAD, package=PACKAGE)
+        before = validate(data, "TASK-1", **args)
+        for comment in comments:
+            comment.update(createdAt="2026-07-14T12:00:00Z", author="agent:backend")
+        self.assertEqual(before, validate(data, "TASK-1", **args))
+
     def test_terminal_replay_keeps_review_as_the_publication_target(self):
         data = approved_snapshot()
         data["tasks"][0]["status"] = "Ready to deploy"

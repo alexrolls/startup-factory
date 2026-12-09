@@ -378,14 +378,18 @@ def normalized_comments(
         marker = MARKER_RE.match(body)
         if comment_id in (excluded_comment_ids or set()):
             continue
+        revision = item.get("revision")
+        markdown = isinstance(revision, str) and revision.startswith("markdown-offset:")
+        # Advisory display metadata does not change Markdown requirements or
+        # imply an edit to a comment captured before metadata was exported.
         comments.append(
             {
                 "id": comment_id,
                 "body": body,
-                "author": item.get("author"),
-                "createdAt": item.get("createdAt"),
-                "updatedAt": item.get("updatedAt"),
-                "revision": item.get("revision"),
+                "author": None if markdown else item.get("author"),
+                "createdAt": None if markdown else item.get("createdAt"),
+                "updatedAt": None if markdown else item.get("updatedAt"),
+                "revision": revision,
             }
         )
     return sorted(comments, key=lambda item: item["id"])

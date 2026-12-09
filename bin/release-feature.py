@@ -35,6 +35,7 @@ sys.path.insert(0, str(SKILL_DIR / "src"))
 from startup_factory_cli.config_values import (  # noqa: E402
     ConfigValueError,
     parse_config_bytes,
+    select_team_config,
     value_for,
 )
 
@@ -839,7 +840,7 @@ def trusted_policy_source(environment_name: str, bundled: Path, label: str) -> P
     return resolved
 
 
-def trusted_file_specs() -> dict[str, tuple[Path, Path]]:
+def trusted_file_specs(team_config_source: Path | None = None) -> dict[str, tuple[Path, Path]]:
     pm_config_source = trusted_policy_source(
         "STARTUP_FACTORY_PM_CONFIG",
         (SKILL_DIR / "config" / "project-management.config.md").resolve(),
@@ -850,6 +851,7 @@ def trusted_file_specs() -> dict[str, tuple[Path, Path]]:
         (SKILL_DIR / "config" / "automation.config.json").resolve(),
         "automation config",
     )
+    team_config_source = team_config_source or (SKILL_DIR / "config" / "team.config.md").resolve()
     specs = {
         "release-feature.py": (Path(__file__).resolve(), Path("bin/release-feature.py")),
         "authority_config.py": ((SKILL_DIR / "bin" / "authority_config.py").resolve(), Path("bin/authority_config.py")),
@@ -885,7 +887,7 @@ def trusted_file_specs() -> dict[str, tuple[Path, Path]]:
         "sandbox_registry.py": ((SKILL_DIR / "src/startup_factory_cli/sandbox_registry.py").resolve(), Path("src/startup_factory_cli/sandbox_registry.py")),
         "statuses.config.json": ((SKILL_DIR / "config" / "statuses.config.json").resolve(), Path("config/statuses.config.json")),
         "guardrails.config.json": ((SKILL_DIR / "config" / "guardrails.config.json").resolve(), Path("config/guardrails.config.json")),
-        "team.config.md": ((SKILL_DIR / "config" / "team.config.md").resolve(), Path("config/team.config.md")),
+        "team.config.md": (team_config_source, Path("config/team.config.md")),
         "project-management.config.md": (pm_config_source, Path("config/project-management.config.md")),
         "automation.config.json": (automation_config_source, Path("config/automation.config.json")),
     }
@@ -945,7 +947,11 @@ def validate_release_trust(config_path: Path, config: dict, repository: Path) ->
     trusted = config.get("trustedCodeDigests")
     if not isinstance(trusted, dict):
         raise ReleaseError("enabled deployment requires trustedCodeDigests")
-    specs = trusted_file_specs()
+    try:
+        team_config = select_team_config(repository, SKILL_DIR, os.environ.get("STARTUP_FACTORY_TEAM_CONFIG")).resolve()
+    except ConfigValueError as exc:
+        raise ReleaseError(str(exc)) from exc
+    specs = trusted_file_specs(team_config)
     for name in ("project-management.config.md", "automation.config.json"):
         policy_path = specs[name][0]
         try:
@@ -3030,6 +3036,7 @@ def execute(args: argparse.Namespace) -> int:
         raise ReleaseError("feature branch did not resolve to a full commit hash")
 
     tracker_env = read_environment(config, "trackerEnvironmentAllowlist", repository)
+    tracker_env.pop("STARTUP_FACTORY_TEAM_CONFIG", None)
     tracker_env["STARTUP_FACTORY_TEAM_POLICY_SOURCE_ROOT"] = str(TRUSTED_SKILL_DIR)
     # Internal broker authority is deliberately not a deployment-provider
     # credential and is never forwarded to hooks. It comes only from the

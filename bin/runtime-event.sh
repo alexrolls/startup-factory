@@ -79,13 +79,18 @@ if [ -n "${STARTUP_FACTORY_EXECUTION_KIND:-}${STARTUP_FACTORY_TEAM:-}${STARTUP_F
   done
 fi
 
-root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 current_repo="$(git rev-parse --show-toplevel)"
 if [ "$launched" = yes ]; then
   repo="$STARTUP_FACTORY_CANONICAL_REPO"
 else
   repo="$current_repo"
 fi
+if [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+  CONFIG="$(python3 -I -B "$SKILL_DIR/bin/authority_config.py" policy-source \
+    --default-config "$CONFIG" --repo "$repo" --skill "$SKILL_DIR" \
+    --label "team config" --ambient "$STARTUP_FACTORY_TEAM_CONFIG")" || exit 1
+fi
+root="$(read_key TEAMWORK_ROOT)"; root="${root:-.teamwork}"
 workspace="$(python3 "$SKILL_DIR/bin/teamwork-path.py" workspace --repo "$repo" --root "$root" --team "$team")"
 if [ "$launched" = yes ]; then
   [ "$workspace" = "$STARTUP_FACTORY_CANONICAL_WORKSPACE" ] \

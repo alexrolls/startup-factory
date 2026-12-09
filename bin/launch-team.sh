@@ -51,7 +51,6 @@ for path in sys.argv[1:]:
 if any(c in s for s in v for c in "\x1f\n"): raise SystemExit("json_fields: unsafe field value")
 print("\x1f".join(v))' "$@"
 }
-CONFIG="$SKILL_DIR/config/team.config.md"
 DEFAULT_PM_CONFIG="$SKILL_DIR/config/project-management.config.md"
 DEFAULT_AUTOMATION_CONFIG="$SKILL_DIR/config/automation.config.json"
 PLANNING_CONFIG="$SKILL_DIR/config/planning.config.md"
@@ -155,6 +154,7 @@ validate_config_values() {
   CONFIG_SNAPSHOT="$(config_value_parser "$CONFIG" snapshot)" || exit 1
 }
 
+CONFIG="$(authority_team_config "$REPO_ROOT")" || die "team configuration is unavailable"
 validate_config_values
 
 tracker_credential_name() {
@@ -284,6 +284,9 @@ prepare_agent_env() { # role team feature preset kind task attempt -> global AGE
     "STARTUP_FACTORY_TASK_ID=$task"
     "STARTUP_FACTORY_ATTEMPT=$attempt"
   )
+  if { [ "$kind" = gate ] || [ "$kind" = task ]; } && [ -n "${STARTUP_FACTORY_TEAM_CONFIG+x}" ]; then
+    AGENT_ENV_ARGS+=("STARTUP_FACTORY_TEAM_CONFIG=$CONFIG")
+  fi
   if { [ "$kind" = gate ] || [ "$kind" = task ]; } && [ "$PUBLICATION_AUTHORITY_ENABLED" = true ]; then
     AGENT_ENV_ARGS+=(
       "STARTUP_FACTORY_INSTANCE=$OUTBOX_CAPABILITY_INSTANCE"
