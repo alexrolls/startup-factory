@@ -4,6 +4,9 @@
 
 **From product intent to reviewed, tested, production-ready software — coordinated through the project board you already use.**
 
+Startup Factory posts agent progress, review findings, and completion updates directly to
+issues on GitLab.com and GitLab Self-Managed. [Set up the GitLab Issues adapter](adapters/GitLabIssues.md).
+
 **Open source · MIT licensed · Multi-model · Tracker-native · Cloud-agnostic · Fail-closed**
 
 AI made implementation faster. It did not make product delivery automatic.
