@@ -45,7 +45,7 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 - [Bring your own agents, tracker, and stack](#bring-your-own-agents-tracker-and-stack)
 - [Choose how much autonomy you want](#choose-how-much-autonomy-you-want)
 - [Safety is part of the architecture](#safety-is-part-of-the-architecture)
-- [What's new](#whats-new-in-050)
+- [What's new](#whats-new-in-055)
 - [Documentation](#documentation)
 - [Project status](#project-status)
 - [Contributing](#contributing)
@@ -723,6 +723,14 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/automation.md`](reference/automation.md)
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
+
+## What's new in 0.5.5
+
+This documentation release adds release notes for GitLab Issues support, which
+shipped in 0.5.4. Startup Factory posts agent progress, review findings, and
+completion updates as issue notes on GitLab.com and GitLab Self-Managed. It
+updates managed progress in place and tracks delivery against project milestones.
+[Set up the GitLab Issues adapter](adapters/GitLabIssues.md).
 
 ## What's new in 0.5.1
 
