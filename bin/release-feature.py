@@ -66,7 +66,7 @@ DANGEROUS_ENVIRONMENT_PREFIXES = (
 )
 MAX_CREDENTIAL_FILE_BYTES = 1024 * 1024
 MAX_PROTECTED_CONFIG_BYTES = 16 * 1024 * 1024
-BUILTIN_TRACKER_ADAPTERS = {"Linear", "Jira", "GitHubIssues", "Markdown"}
+BUILTIN_TRACKER_ADAPTERS = {"Linear", "Jira", "GitHubIssues", "GitLabIssues", "Markdown"}
 os.umask(0o077)
 
 

@@ -117,7 +117,7 @@
             "additionalProperties": false,
             "required": ["adapter", "teamMode"],
             "properties": {
-              "adapter": {"enum": ["GitHubIssues", "Jira", "Linear", "Markdown"]},
+              "adapter": {"enum": ["GitHubIssues", "GitLabIssues", "Jira", "Linear", "Markdown"]},
               "teamMode": {"type": "boolean"}
             }
           }

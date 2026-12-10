@@ -145,7 +145,7 @@ RELEASE_SNAPSHOT_FILES = {
     "project-management.config.md": Path("config/project-management.config.md"),
     "automation.config.json": Path("config/automation.config.json"),
 }
-BUILTIN_TRACKER_ADAPTERS = {"Linear", "Jira", "GitHubIssues", "Markdown"}
+BUILTIN_TRACKER_ADAPTERS = {"Linear", "Jira", "GitHubIssues", "GitLabIssues", "Markdown"}
 
 
 class MonitorError(RuntimeError):
@@ -814,6 +814,8 @@ def validate_pm_automation(project: Path) -> tuple[str, Path]:
             raise MonitorError(
                 "GitHub portfolio automation requires an explicit GITHUB_REPO=owner/repository scope"
             )
+    if adapter == "GitLabIssues" and not values.get("GITLAB_PROJECT"):
+        raise MonitorError("GitLab portfolio automation requires an explicit GITLAB_PROJECT scope")
     return adapter, resolved
 
 

@@ -1,6 +1,6 @@
 ---
 name: startup-factory
-description: Create, track, automate, and deliver [features] and [tasks] through any project-management tool using one tool-agnostic workflow. Use when the user wants to plan work, start/review/complete a [task], run a cross-functional agent team, monitor queued or blocked work from cron/service timers, route the proper team automatically, enforce destructive-action guardrails, execute a gated provider-neutral production release, connect/switch project-management tools, or update Startup Factory itself. Ships Linear, Jira, GitHub Issues, and Markdown adapters; language-, framework-, cloud-, and tracker-agnostic.
+description: Create, track, automate, and deliver [features] and [tasks] through any project-management tool using one tool-agnostic workflow. Use when the user wants to plan work, start/review/complete a [task], run a cross-functional agent team, monitor queued or blocked work from cron/service timers, route the proper team automatically, enforce destructive-action guardrails, execute a gated provider-neutral production release, connect/switch project-management tools, or update Startup Factory itself. Ships Linear, Jira, GitHub Issues, GitLab Issues, and Markdown adapters. Works across languages, frameworks, clouds, and trackers.
 ---
 
 # Project Management Workflow

@@ -5,12 +5,15 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -1029,6 +1032,323 @@ class GitHubPaginationTest(unittest.TestCase):
                 self.github.issue_blocked_by(7)
         self.assertIn("unavailable, unsupported, unauthorized, or incomplete",
                       stderr.getvalue())
+
+
+class GitLabTrackerContractTest(unittest.TestCase):
+    TOKEN = "offline-gitlab-test"
+    PREFIX = "/gitlab/api/v4"
+    PROJECT = "/projects/42"
+    STAMP = "2026-07-14T12:00:00Z"
+    AUTHOR = {"id": 17, "name": "Factory Bot", "username": "factory-bot"}
+
+    def setUp(self):
+        # The real CLI requires policy files in a protected parent chain.
+        directory = tempfile.TemporaryDirectory(dir=Path.home().resolve())
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.config = self.directory / "project-management.config.md"
+        self.requests = []
+        self.redirect_project = False
+        self.bad_pagination = False
+        self.link_only_pagination = False
+        self.project_path = "group/subgroup/factory"
+        self.project_id = 42
+        self.milestone = {"id": 503, "iid": 3, "project_id": 42, "title": "First release",
+                          "description": "Operator notes", "state": "active",
+                          "created_at": self.STAMP, "updated_at": self.STAMP}
+        self.issue = {"id": 823, "iid": 7, "project_id": 42, "title": "Prepare release",
+                      "issue_type": "issue", "description": "Finalize docs", "state": "opened",
+                      "labels": ["status:todo", "docs"], "assignees": [],
+                      "milestone": self.milestone, "created_at": self.STAMP, "updated_at": self.STAMP}
+        self.other_issues = []
+        self.notes = []
+        self.links = []
+        test = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                url = urlparse(self.path)
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(size)) if size else None
+                status, result, headers = test.reply(
+                    self.command, url.path, parse_qs(url.query), body,
+                    self.headers.get("PRIVATE-TOKEN"))
+                data = json.dumps(result).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_POST = do_PUT = do_GET
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = "http://127.0.0.1:%s" % server.server_port
+        server_thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        server_thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+
+    def note(self, number, body, *, updated=None, system=False):
+        # The issue notes endpoint does not expose project_id on all versions.
+        return {"id": number, "body": body, "author": self.AUTHOR, "system": system,
+                "noteable_type": "Issue", "noteable_id": self.issue["id"],
+                "noteable_iid": self.issue["iid"], "created_at": self.STAMP,
+                "updated_at": updated or self.STAMP}
+
+    def reply(self, method, path, query, body, token):
+        self.requests.append((method, path, query, body, token))
+        missing = 404, {"message": "Fixture path not found"}, {}
+        if token != self.TOKEN:
+            return 401, {"message": "Fixture token required"}, {}
+        if not path.startswith(self.PREFIX + "/"):
+            return missing
+        endpoint = path[len(self.PREFIX):]
+        if method == "GET" and endpoint.casefold() in {
+                self.PROJECT, "/projects/group%2fsubgroup%2ffactory"}:
+            if self.redirect_project:
+                return 302, {}, {"Location": self.address.replace("127.0.0.1", "localhost")
+                                  + self.PREFIX + "/redirect"}
+            return 200, {"id": self.project_id, "path_with_namespace": self.project_path}, {}
+        if method == "GET" and endpoint == "/user":
+            return 200, self.AUTHOR, {}
+        if endpoint == self.PROJECT + "/milestones" and method == "GET":
+            return 200, [self.milestone], {}
+        if endpoint == self.PROJECT + "/milestones/503":
+            if method == "PUT":
+                if "description" in body:
+                    self.milestone["description"] = body["description"]
+                if "state_event" in body:
+                    self.milestone["state"] = "closed" if body["state_event"] == "close" else "active"
+            return 200, self.milestone, {}
+        if endpoint in {self.PROJECT + "/issues", self.PROJECT + "/milestones/503/issues"}:
+            return 200, [self.issue, *self.other_issues], {}
+        if endpoint == self.PROJECT + "/issues/7":
+            if method == "PUT":
+                if "labels" in body:
+                    self.issue["labels"] = body["labels"].split(",")
+                if "remove_labels" in body:
+                    for label in body["remove_labels"].split(","):
+                        if label in self.issue["labels"]:
+                            self.issue["labels"].remove(label)
+                if "add_labels" in body:
+                    self.issue["labels"].extend(body["add_labels"].split(","))
+                if "state_event" in body:
+                    self.issue["state"] = "closed" if body["state_event"] == "close" else "opened"
+            return 200, self.issue, {}
+        if endpoint == self.PROJECT + "/issues/7/links":
+            return 200, self.links, {}
+        notes_path = self.PROJECT + "/issues/7/notes"
+        if endpoint == notes_path and method == "GET":
+            page = int(query.get("page", ["1"])[0])
+            if self.bad_pagination:
+                return 200, self.notes[:1], {"X-Next-Page": str(page)}
+            if self.link_only_pagination:
+                if page == 1:
+                    link = self.address + "/never-forward-token?page=2"
+                    return 200, [], {"Link": '<%s>; rel="next"' % link}
+                return 200, self.notes, {}
+            if page == 1 and len(self.notes) > 1:
+                return 200, self.notes[:1], {"X-Next-Page": "2"}
+            return 200, self.notes if page == 1 else self.notes[1:], {"X-Next-Page": ""}
+        if endpoint == notes_path and method == "POST":
+            created = self.note(100 + len(self.notes), body["body"].replace("\r", "").rstrip())
+            self.notes.append(created)
+            return 201, created, {}
+        for note in self.notes:
+            if endpoint == notes_path + "/" + str(note["id"]):
+                if method == "PUT":
+                    note["body"] = body["body"].replace("\r", "").rstrip()
+                return 200, note, {}
+        return missing
+
+    def run_tracker(self, *args, body=None, success=True, project=None, instance=None, **extra_env):
+        project = project or self.project_path
+        instance = instance or self.address + "/gitlab/"
+        self.config.write_text("PRODUCT_MANAGEMENT_TOOL=GitLabIssues\n"
+                               f"GITLAB_PROJECT={project}\nGITLAB_BASE_URL={instance}\n")
+        env = dict(os.environ, TRACKER_PROJECT_ROOT=str(ROOT),
+                   STARTUP_FACTORY_PM_CONFIG=str(self.config),
+                   GITLAB_TOKEN=self.TOKEN, TRACKER_OPERATION_TIMEOUT_SECONDS="5",
+                   NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+        for key in ("TRACKER_ADAPTER", "GITLAB_BASE_URL", "GITLAB_PROJECT",
+                    "STARTUP_FACTORY_AUTOMATION_CONFIG", "STARTUP_FACTORY_IGNORED_TASK_LABELS_JSON"):
+            env.pop(key, None)
+        env.update(extra_env)
+        result = subprocess.run([str(ROOT / "bin/tracker-ops.sh"), *args], cwd=ROOT, env=env,
+                                input=body, capture_output=True, text=True, timeout=15)
+        self.assertEqual(success, result.returncode == 0, (args, result.stderr, self.requests))
+        return result
+
+    def mutations(self):
+        return [(method, path, body) for method, path, _, body, _ in self.requests if method != "GET"]
+
+    def test_cloud_default_and_self_managed_environment_override(self):
+        with mock.patch.dict(os.environ, {"GITLAB_TOKEN": self.TOKEN}):
+            os.environ.pop("GITLAB_BASE_URL", None)
+            namespace = load_definitions("GitLabIssues", "GITLAB_PROJECT=42\n")
+            self.addCleanup(namespace["_tempdir"].cleanup)
+            self.assertEqual("https://gitlab.com/api/v4", namespace["GitLabIssues"]().api_root)
+        self.run_tracker("comments", "7", instance="null", GITLAB_BASE_URL=self.address + "/gitlab")
+        self.run_tracker("comments", "7", instance="http://gitlab.example.test", success=False)
+
+    def test_issue_notes_round_trip_with_scoped_project_and_subpath(self):
+        body = "[review-request]\nImplementation complete ☃\n\n— backend"
+        result = self.run_tracker("comment", "7", "-", body=body)
+        self.assertIn("id: 100", result.stdout)
+        self.assertEqual([("POST", self.PREFIX + self.PROJECT + "/issues/7/notes", {"body": body})],
+                         self.mutations())
+        self.assertIn(("GET", self.PREFIX + "/projects/group%2fsubgroup%2ffactory"),
+                      [(method, path.casefold()) for method, path, _, _, _ in self.requests])
+        self.run_tracker("update-comment", "7", "100", "-", body="Revised update", project="42")
+        snapshot = json.loads(self.run_tracker("comments", "7").stdout)
+        self.assertEqual((1, "GitLabIssues", "7"), (snapshot["schemaVersion"], snapshot["adapter"],
+                                                   snapshot["taskId"]))
+        row, = snapshot["comments"]
+        self.assertEqual(("100", "Revised update"), (row["id"], row["body"]))
+        self.assertTrue(row["author"])
+
+    def test_progress_upsert_uses_existing_note_and_neutralizes_slash_actions(self):
+        self.notes = [self.note(1, "Unrelated"), self.note(2, "[progress]\nInitial update")]
+        self.run_tracker("upsert-progress", "7", "-", body="[progress]\n/close\nDone  \n")
+        self.assertEqual(["PUT"], [method for method, _, _ in self.mutations()])
+        sent = self.mutations()[0][2]["body"]
+        self.assertTrue(sent.startswith("[progress]\n"))
+        self.assertIn("/close", sent.replace("\\/", "/"))
+        self.assertNotRegex(sent, r"(?m)^\s*/close\b")
+        snapshot = json.loads(self.run_tracker("comments", "7").stdout)
+        self.assertEqual("[progress]\n/close\nDone", snapshot["comments"][1]["body"].rstrip())
+
+    def test_delivery_idempotency_reads_older_notes_and_ignores_system_notes(self):
+        marker = "delivery-id: fixture-agent-update"
+        self.notes = [self.note(2, "System event", system=True),
+                      self.note(11, "Newly edited note", updated="2026-07-14T14:00:00Z"),
+                      self.note(3, "Existing delivery\n" + marker)]
+        path = self.directory / "update.md"
+        path.write_text("Another agent update")
+        self.run_tracker("comment-once", "7", "fixture-agent-update", str(path))
+        self.assertEqual([], self.mutations())
+        self.assertTrue(any(query.get("page") == ["2"] for _, _, query, _, _ in self.requests))
+        snapshot = json.loads(self.run_tracker("comments", "7").stdout)
+        self.assertEqual(["3", "11"], [row["id"] for row in snapshot["comments"]])
+
+    def test_inline_delivery_id_does_not_prevent_a_standalone_receipt(self):
+        path = self.directory / "update.md"
+        path.write_text("An inline delivery-id: fixture-agent-update reference")
+        self.run_tracker("comment-once", "7", "fixture-agent-update", str(path))
+        self.run_tracker("comment-once", "7", "fixture-agent-update", str(path))
+        self.assertEqual(1, len(self.mutations()))
+        self.assertIn("delivery-id: fixture-agent-update", self.notes[0]["body"].splitlines())
+
+    def test_foreign_dependencies_cannot_match_project_local_iids(self):
+        self.links = [
+            {"id": 944, "iid": 7, "project_id": 43, "link_type": "is_blocked_by"},
+            {"id": 945, "iid": 2, "project_id": 42, "link_type": "is_blocked_by"},
+            {"id": 946, "iid": 3, "project_id": 42, "link_type": "relates_to"},
+        ]
+        snapshot = json.loads(self.run_tracker("scan", "-", "--status", "Planned").stdout)
+        self.assertEqual(["gitlab:43#7", "2"], snapshot["items"][0]["blockedBy"])
+
+    def test_closed_issue_with_nonterminal_label_is_not_integrated(self):
+        self.issue.update(state="closed", labels=["status:blocked"])
+        result = self.run_tracker("scan", "-", "--status", "Ready to deploy", success=False)
+        self.assertIn("no unique status mapping", result.stderr)
+        self.assertEqual([], self.mutations())
+
+    def test_malformed_pagination_stops_before_writing(self):
+        self.notes = [self.note(1, "first page")]
+        self.bad_pagination = True
+        path = self.directory / "update.md"
+        path.write_text("Agent update")
+        self.run_tracker("comment-once", "7", "fixture-agent-update", str(path), success=False)
+        self.assertEqual([], self.mutations())
+
+    def test_pagination_link_does_not_control_authenticated_request_destination(self):
+        self.notes = [self.note(1, "Continued on the next page")]
+        self.link_only_pagination = True
+        snapshot = json.loads(self.run_tracker("comments", "7").stdout)
+        self.assertEqual(["1"], [row["id"] for row in snapshot["comments"]])
+        self.assertFalse(any(path == "/never-forward-token" for _, path, _, _, _ in self.requests))
+
+    def test_out_of_scope_issue_or_redirect_cannot_receive_writes(self):
+        self.issue["project_id"] = 43
+        self.run_tracker("comment", "7", "-", body="Agent update", success=False)
+        self.assertEqual([], self.mutations())
+        self.requests.clear()
+        self.redirect_project = True
+        self.run_tracker("comment", "7", "-", body="Agent update", success=False)
+        self.assertFalse(any(path.endswith("/redirect") for _, path, _, _, _ in self.requests))
+        self.assertEqual([], self.mutations())
+
+    def test_milestone_export_and_state_transition_use_normalized_ids(self):
+        self.notes = [self.note(1, "Existing note")]
+        path = self.directory / "export.json"
+        self.run_tracker("probe", "3")
+        self.run_tracker("export", "3", str(path))
+        snapshot = json.loads(path.read_text())
+        self.assertEqual((1, "GitLabIssues", "3"), (snapshot["schemaVersion"], snapshot["adapter"],
+                                                   snapshot["featureId"]))
+        task, = snapshot["tasks"]
+        self.assertEqual(("7", "Planned", ["1"]),
+                         (task["taskId"], task["status"], [row["id"] for row in task["comments"]]))
+        self.run_tracker("state", "7", "Active")
+        self.assertEqual({"status:in-progress", "docs"}, set(self.issue["labels"]))
+        snapshot = json.loads(self.run_tracker("scan", "-", "--status", "Active").stdout)
+        self.assertEqual([("7", "3")], [(row["taskId"], row["featureId"]) for row in snapshot["items"]])
+
+    def test_feature_updates_preserve_the_operator_description(self):
+        self.run_tracker("upsert-digest", "3", "-", body="[digest]\nPrevious digest")
+        self.run_tracker("upsert-deployment", "3", "-", body="[deployment]\nDeployment queued")
+        self.run_tracker("upsert-digest", "3", "-", body="[digest]\nLatest digest")
+        description = self.milestone["description"]
+        self.assertTrue(description.startswith("Operator notes"))
+        self.assertIn("Latest digest", description)
+        self.assertIn("Deployment queued", description)
+        self.assertNotIn("Previous digest", description)
+        self.assertEqual(1, description.count("[digest]"))
+        self.assertEqual(1, description.count("[deployment]"))
+        self.assertTrue(all(path == self.PREFIX + self.PROJECT + "/milestones/503"
+                            for _, path, _ in self.mutations()))
+
+    def test_claim_integration_and_release_lifecycle(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        self.notes = [self.note(1, "Review the changes in commit " + commit + ".")]
+        self.run_tracker("claim", "7", "backend", "--claim-id", "fixture-claim")
+        self.run_tracker("claim", "7", "backend", "--claim-id", "fixture-claim")
+        self.run_tracker("feature-state", "3", "Active")
+        self.run_tracker("state", "7", "Review")
+        self.run_tracker("integrate", "7", commit)
+        self.run_tracker("integrate", "7", commit)
+        self.assertEqual("closed", self.issue["state"])
+        self.assertEqual({"status:ready-for-production", "docs"}, set(self.issue["labels"]))
+        self.assertEqual(1, sum("claim-id: fixture-claim" in note["body"] for note in self.notes))
+        self.assertEqual(1, sum(note["body"].startswith("Integrated: commit %s." % commit)
+                                for note in self.notes))
+
+        self.run_tracker("feature-state", "3", "Resolved", success=False)
+        self.assertEqual("active", self.milestone["state"])
+        self.run_tracker("feature-state", "3", "Resolved", STARTUP_FACTORY_RELEASE_EXECUTOR="1")
+        self.assertEqual("closed", self.milestone["state"])
+
+        # A new generation can open the same milestone while retaining prior results.
+        self.other_issues = [dict(self.issue, id=824, iid=8, state="opened",
+                                  title="New release work", labels=["status:todo"])]
+        self.run_tracker("feature-reopen", "3", "Planned", STARTUP_FACTORY_PM_SUPERVISOR="1")
+        self.assertEqual("active", self.milestone["state"])
+        self.assertEqual("closed", self.issue["state"])
+        self.run_tracker("feature-reopen", "3", "Planned", STARTUP_FACTORY_PM_SUPERVISOR="1")
+
+    def test_project_scan_skips_unmanaged_open_issues(self):
+        ordinary = dict(self.issue, id=824, iid=8, labels=["docs"])
+        self.other_issues = [ordinary]
+        snapshot = json.loads(self.run_tracker("scan", "-", "--status", "Planned").stdout)
+        self.assertEqual(["7"], [row["taskId"] for row in snapshot["items"]])
 
 
 class NormalizationContractTest(unittest.TestCase):

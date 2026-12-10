@@ -35,7 +35,7 @@ from .secret_safety import contains_secret_like, redact_secret_like
 SCHEMA_VERSION = 1
 PLAN_SCHEMA_VERSION = 2
 VALIDATOR_VERSION = 2
-RUNTIME_VERSION = "0.5.3"
+RUNTIME_VERSION = "0.5.4"
 MAX_PACK_BYTES = 64 * 1024
 MAX_TARGET_BYTES = 1024 * 1024
 MAX_PLAN_BYTES = 64 * 1024
@@ -52,7 +52,7 @@ COMPATIBILITY_STATES = ("supported", "experimental", "unsupported")
 SUPPORTED_PLATFORMS = ("darwin", "linux", "windows")
 RUNTIME_SUPPORTED_PLATFORMS = ("darwin", "linux")
 WSL_PLATFORMS = ("wsl1", "wsl2")
-TRACKER_ADAPTERS = ("GitHubIssues", "Jira", "Linear", "Markdown")
+TRACKER_ADAPTERS = ("GitHubIssues", "GitLabIssues", "Jira", "Linear", "Markdown")
 CI_PROVIDERS = ("github-actions",)
 CI_EVIDENCE_CONTRACTS = ("exact-commit-green-checks",)
 DEPLOYMENT_TARGETS = ("docker-compose", "kubernetes")

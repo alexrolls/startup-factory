@@ -172,6 +172,7 @@ class IntegrationPackTest(unittest.TestCase):
                 ("deployment", "deployment-docker-compose"),
                 ("deployment", "deployment-kubernetes"),
                 ("tracker", "tracker-github-issues"),
+                ("tracker", "tracker-gitlab-issues"),
                 ("tracker", "tracker-jira"),
                 ("tracker", "tracker-linear"),
                 ("tracker", "tracker-markdown"),
@@ -195,6 +196,29 @@ class IntegrationPackTest(unittest.TestCase):
             ["properties"]["template"]["properties"]["requiredChecks"]["minItems"],
             1,
         )
+
+    def test_gitlab_pack_selects_adapter_and_checks_token_name_only(self) -> None:
+        pack = validate_pack(self._reference("tracker/gitlab-issues.json"), root=REFERENCE_ROOT)
+        config = self.runtime / "config" / "project-management.config.md"
+        original = config.read_text(encoding="utf-8")
+        gitlab_settings = "GITLAB_PROJECT=engineering/platform/checkout\nGITLAB_BASE_URL=null\n"
+        config.write_text(original + gitlab_settings, encoding="utf-8")
+        shutil.copy(ROOT / "adapters" / "GitLabIssues.md", self.runtime / "adapters")
+
+        self._apply(self._preview(pack))
+        expected = original.replace("TOOL=Markdown", "TOOL=GitLabIssues")
+        expected = expected.replace("TEAM_MODE=false", "TEAM_MODE=true")
+        self.assertEqual(config.read_text(encoding="utf-8"), expected + gitlab_settings)
+
+        missing = self._doctor(pack, environment=PresenceOnlyEnvironment(set())).as_dict()
+        self.assertEqual(missing["credentials"]["missing"], ["GITLAB_TOKEN"])
+        self.assertEqual(missing["overall"], "red")
+        present = self._doctor(
+            pack, environment=PresenceOnlyEnvironment({"GITLAB_TOKEN"})
+        ).as_dict()
+        self.assertEqual(present["credentials"]["present"], ["GITLAB_TOKEN"])
+        self.assertEqual(present["proved"]["status"], "unknown")
+        self.assertEqual(present["overall"], "yellow")
 
     def test_relative_path_without_explicit_root_uses_its_parent_once(self) -> None:
         previous = Path.cwd()
@@ -1124,7 +1148,9 @@ class IntegrationPackTest(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(len(json.loads(listed.stdout)["packs"]), 7)
+        listed_ids = {pack["id"] for pack in json.loads(listed.stdout)["packs"]}
+        self.assertEqual(len(listed_ids), 8)
+        self.assertIn("tracker-gitlab-issues", listed_ids)
 
         validated = subprocess.run(
             [sys.executable, str(SCRIPT), "validate", "tracker-linear"],

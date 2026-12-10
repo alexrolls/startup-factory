@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tracker-ops.sh — ergonomic CLI for the tracker operations every team run performs
 # constantly. Wraps the *scriptable* access mechanisms of the shipped adapters
-# (Linear rest, Jira rest, GitHubIssues gh CLI, Markdown files); the adapter doc's
+# (Linear/Jira/GitLab REST, GitHubIssues gh CLI, Markdown files); the adapter doc's
 # Operations table remains the spec. Sessions using an MCP mechanism don't need
 # this script — the agent has native tools there.
 #
@@ -11,7 +11,7 @@
 # Usage:
 #   tracker-ops.sh state          <taskId> <Status>                         # set [task] status (generic name)
 #   tracker-ops.sh comment        <taskId> [bodyfile]                       # add comment; body from file or stdin
-#   tracker-ops.sh update-comment <taskId> <commentId> [bodyfile]           # edit an existing comment (Linear/Jira/GitHub; Markdown refuses)
+#   tracker-ops.sh update-comment <taskId> <commentId> [bodyfile]           # edit an existing comment (remote trackers)
 #   tracker-ops.sh upsert-progress <taskId> [bodyfile]                       # create/update the task's single [progress] artifact
 #   tracker-ops.sh upsert-digest   <featureId> [bodyfile]                    # create/update the feature's single [digest] artifact
 #   tracker-ops.sh claim          <taskId> <role> [--to <Status>]           # claim: initial→working status + claim comment
@@ -1948,6 +1948,442 @@ class GitHubIssues:
             })
         return items
 
+class GitLabNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A redirect can change the instance receiving our token or the issue
+        # receiving a write. Operators must configure the canonical URL.
+        return None
+
+
+class GitLabIssues:
+    POSITIVE_ID = re.compile(r'[1-9][0-9]*')
+    PROJECT_PATH = re.compile(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+')
+    SLASH_LINE = re.compile(r'(?m)^([ \t]*)(\\*/)')
+    ESCAPED_SLASH_LINE = re.compile(r'(?m)^([ \t]*)\\(\\*/)')
+    NOTE_MARKER = re.compile(r'\n\n<!-- startup-factory:gitlab-note:([0-9a-f]{64}) -->\Z')
+
+    def __init__(self):
+        self.project = PM_CONFIG.get('GITLAB_PROJECT') or ''
+        if not (self.POSITIVE_ID.fullmatch(self.project) or (
+                self.PROJECT_PATH.fullmatch(self.project) and
+                not {'.', '..'}.intersection(self.project.split('/')))):
+            die('GitLab requires GITLAB_PROJECT as a numeric ID or namespace/project path — andon')
+        base_url = (PM_CONFIG.get('GITLAB_BASE_URL') or os.environ.get('GITLAB_BASE_URL')
+                    or 'https://gitlab.com')
+        try:
+            url = urllib.parse.urlsplit(base_url)
+            port = url.port
+        except ValueError:
+            die('GITLAB_BASE_URL is invalid — andon')
+        loopback = url.hostname in ('localhost', '127.0.0.1', '::1')
+        if (not url.hostname or url.username is not None or url.password is not None or
+                port == 0 or any(c.isspace() or ord(c) < 32 or c in '\\?#' for c in base_url) or
+                not (url.scheme == 'https' or (url.scheme == 'http' and loopback)) or
+                not re.fullmatch(r'(?:/[A-Za-z0-9_.~-]+)*/?', url.path) or
+                {'.', '..'}.intersection(url.path.split('/')) or
+                url.path.rstrip('/').endswith('/api/v4')):
+            die('GITLAB_BASE_URL must be the canonical HTTPS instance URL (HTTP only on loopback), '
+                'with an optional relative installation path — andon')
+        self.api_root = base_url.rstrip('/') + '/api/v4'
+        self.token = env('GITLAB_TOKEN')
+        if any(not 33 <= ord(c) <= 126 for c in self.token):
+            die('GITLAB_TOKEN contains invalid header characters — andon')
+        # Loopback HTTP is for local instances. Do not send its unencrypted
+        # requests via a proxy configured for public outbound traffic.
+        handlers = [GitLabNoRedirect()]
+        if url.scheme == 'http':
+            handlers.append(urllib.request.ProxyHandler({}))
+        self.opener = urllib.request.build_opener(*handlers)
+        self._project_id = None
+
+    @classmethod
+    def identifier(cls, value, context):
+        if (not isinstance(value, (int, str)) or isinstance(value, bool) or
+                not cls.POSITIVE_ID.fullmatch(str(value))):
+            die('GitLab %s must have a positive numeric ID — andon' % context)
+        return str(value)
+
+    def request(self, path, *, method='GET', payload=None, params=None):
+        url = self.api_root + path
+        if params:
+            url += '?' + urllib.parse.urlencode(params)
+        body = json.dumps(payload).encode('utf-8') if payload is not None else None
+        req = urllib.request.Request(url, data=body, method=method, headers={
+            'Accept': 'application/json', 'Content-Type': 'application/json',
+        })
+        req.add_unredirected_header('PRIVATE-TOKEN', self.token)
+        try:
+            with self.opener.open(req, timeout=OPERATION_TIMEOUT) as response:
+                return json.load(response), response.headers
+        except urllib.error.HTTPError as error:
+            with error:
+                if 300 <= error.code < 400:
+                    die('GitLab REST redirect refused; check the canonical instance URL and project — andon')
+                die('%s: GitLab REST %s returned HTTP %d — andon'
+                    % (http_error_kind(error.code), method, error.code))
+        except (OSError, ValueError):
+            # Provider errors can contain submitted content or credentials.
+            die('GitLab REST %s failed or returned unreadable JSON — andon' % method)
+
+    def object(self, path, **kwargs):
+        row, _headers = self.request(path, **kwargs)
+        if not isinstance(row, dict):
+            die('GitLab REST expected an object — andon')
+        return row
+
+    def list_response(self, path, **params):
+        rows, headers = self.request(path, params=params)
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            die('GitLab REST returned a malformed list — andon')
+        return rows, headers
+
+    def pages(self, path, **params):
+        page_size = 100
+        seen = set()
+        for page in range(1, 10001):
+            rows, headers = self.list_response(path, **dict(params, page=page, per_page=page_size))
+            for row in rows:
+                identity = self.identifier(row.get('id'), 'list item')
+                if identity in seen:
+                    die('GitLab REST pagination repeated a list item — andon')
+                seen.add(identity)
+                yield row
+            next_page = headers.get('X-Next-Page')
+            has_next_link = re.search(r';\s*rel\s*=\s*(?:"next"|next)(?:\s*[,;]|\s*$)',
+                                      headers.get('Link', ''), re.I)
+            if next_page:
+                if next_page != str(page + 1):
+                    die('GitLab REST pagination returned a non-sequential next page — andon')
+            elif not has_next_link and (next_page is not None or len(rows) < page_size):
+                return
+            # GitLab filters some notes after paginating, so even an empty
+            # page can continue. Rebuild the next URL from local config.
+        die('GitLab REST pagination exceeded the supported page limit — andon')
+
+    def project_id(self):
+        if self._project_id is None:
+            row = self.object('/projects/' + urllib.parse.quote(self.project, safe=''))
+            project_id = self.identifier(row.get('id'), 'project')
+            numeric = self.POSITIVE_ID.fullmatch(self.project)
+            if (numeric and project_id != self.project) or (
+                    not numeric and row.get('path_with_namespace') != self.project):
+                die('GitLab REST returned a different project than GITLAB_PROJECT — andon')
+            self._project_id = project_id
+        return self._project_id
+
+    def issue_path(self, task_id):
+        iid = self.identifier(task_id, 'taskId (issue IID)')
+        return '/projects/%s/issues/%s' % (self.project_id(), iid)
+
+    def validate_issue(self, row, task_id=None):
+        iid = self.identifier(row.get('iid'), 'issue IID')
+        self.identifier(row.get('id'), 'issue')
+        if (self.identifier(row.get('project_id'), 'issue project') != self.project_id() or
+                (task_id is not None and iid != str(task_id))):
+            die('GitLab REST returned an issue outside the requested scope — andon')
+        return row
+
+    def issue(self, task_id):
+        issue = self.validate_issue(self.object(self.issue_path(task_id)), task_id)
+        if issue.get('issue_type', 'issue') != 'issue':
+            die('GitLab taskId must identify a standard project issue — andon')
+        return issue
+
+    @staticmethod
+    def labels(issue):
+        return normalize_string_list(issue.get('labels'), 'labels', 'GitLab issue')
+
+    def issue_status(self, issue):
+        state = issue.get('state')
+        status_labels = [label for label in self.labels(issue) if label.startswith('status:')]
+        if (state not in ('opened', 'closed') or len(status_labels) > 1 or
+                any(not re.fullmatch(r'status:[\w-]+', label) for label in status_labels)):
+            die('GitLab issue needs a known state and at most one valid status:* label — andon')
+        label = status_labels[0] if status_labels else None
+        raw = ('closed' if state == 'closed' else 'open') + (' + label ' + label if label else '')
+        matches = [s['name'] for s in TASK_STATUSES if tool_value(s) == raw]
+        if len(matches) != 1 or (state == 'opened' and not label):
+            die('GitLab issue has no unique status mapping in the configured board — andon')
+        return matches[0], raw
+
+    def current_status(self, task_id):
+        return self.issue_status(self.issue(task_id))[0]
+
+    def current_labels(self, task_id):
+        return self.labels(self.issue(task_id))
+
+    def set_state(self, task_id, status):
+        issue = self.issue(task_id)
+        current, _raw = self.issue_status(issue)
+        assert_automated_task_transition(current, status['name'])
+        if current == status['name']:
+            return
+        value = tool_value(status)
+        match = re.fullmatch(r'(open|closed)(?: \+ label (status:[\w-]+))?', value)
+        if not match or (match[1] == 'open' and not match[2]):
+            die('invalid GitLab task status mapping — andon')
+        state, target_label = match.groups()
+        labels = self.labels(issue)
+        old_labels = [label for label in labels if label.startswith('status:') and label != target_label]
+        payload = {}
+        if old_labels:
+            payload['remove_labels'] = ','.join(old_labels)
+        if target_label and target_label not in labels:
+            payload['add_labels'] = target_label
+        if (issue['state'] == 'closed') != (state == 'closed'):
+            payload['state_event'] = 'close' if state == 'closed' else 'reopen'
+        updated = self.validate_issue(self.object(
+            self.issue_path(task_id), method='PUT', payload=payload), task_id)
+        if self.issue_status(updated) != (status['name'], value):
+            die('GitLab issue update did not return the requested state and label — andon')
+
+    @classmethod
+    def note_wire_body(cls, body):
+        # GitLab executes quick actions embedded in notes. Escape the slash at
+        # the start of such lines before sending them. A hidden marker allows
+        # exact readback of escaped notes and whitespace GitLab would trim.
+        body = body.replace('\r', '')
+        escaped = cls.SLASH_LINE.sub(r'\1\\\2', body)
+        if escaped != body or body != body.rstrip(' \t\n\v\f\0') or cls.NOTE_MARKER.search(body):
+            digest = hashlib.sha256(body.encode('utf-8')).hexdigest()
+            return escaped + '\n\n<!-- startup-factory:gitlab-note:%s -->' % digest
+        return body
+
+    @classmethod
+    def note_body(cls, wire_body):
+        marker = cls.NOTE_MARKER.search(wire_body)
+        if marker:
+            body = cls.ESCAPED_SLASH_LINE.sub(r'\1\2', wire_body[:marker.start()])
+            if hashlib.sha256(body.encode('utf-8')).hexdigest() == marker[1]:
+                return body
+        return wire_body
+
+    def validate_note(self, row, issue):
+        self.identifier(row.get('id'), 'note')
+        if (not isinstance(row.get('system'), bool) or row.get('noteable_type') != 'Issue' or
+                str(row.get('noteable_iid')) != str(issue['iid']) or
+                ('noteable_id' in row and str(row['noteable_id']) != str(issue['id'])) or
+                ('project_id' in row and str(row['project_id']) != str(issue['project_id'])) or
+                not isinstance(row.get('body'), str)):
+            die('GitLab REST returned a malformed note or mismatched issue identity — andon')
+        return row
+
+    def issue_comments(self, issue):
+        comments = []
+        path = self.issue_path(issue['iid']) + '/notes'
+        for row in self.pages(path, order_by='created_at', sort='asc'):
+            self.validate_note(row, issue)
+            if row['system']:
+                continue
+            author = row.get('author')
+            if author is not None and not isinstance(author, dict):
+                die('GitLab REST returned a malformed note author — andon')
+            comments.append({'id': str(row['id']), 'body': self.note_body(row['body']),
+                             'createdAt': row.get('created_at'), 'updatedAt': row.get('updated_at'),
+                             'revision': row.get('updated_at'), 'author': (author or {}).get('username')})
+        comments.sort(key=lambda c: (sortable_value(c['updatedAt'], 'GitLab note'), c['id']))
+        return normalize_comments(comments, 'GitLab issue')
+
+    def read_task_comments(self, task_id):
+        issue = self.issue(task_id)
+        return {'comments': self.issue_comments(issue), 'labels': self.labels(issue)}
+
+    def comment_exists(self, task_id, needle):
+        return any(needle in comment['body'].splitlines()
+                   for comment in self.read_task_comments(task_id)['comments'])
+
+    def integration_comment_exists(self, task_id, commit):
+        return self.comment_exists(task_id, 'Integrated: commit %s.' % commit)
+
+    def write_note(self, issue, body, comment_id=None):
+        path = self.issue_path(issue['iid']) + '/notes'
+        method = 'POST'
+        if comment_id is not None:
+            comment_id = self.identifier(comment_id, 'note ID')
+            path += '/' + comment_id
+            method = 'PUT'
+        wire_body = self.note_wire_body(body)
+        updated = self.validate_note(self.object(path, method=method, payload={'body': wire_body}), issue)
+        if (updated['system'] or updated['body'] != wire_body or
+                (comment_id is not None and str(updated['id']) != comment_id)):
+            die('GitLab note write did not return the requested note and body — andon')
+        return str(updated['id'])
+
+    def comment(self, task_id, body):
+        return self.write_note(self.issue(task_id), body)
+
+    def update_comment(self, task_id, comment_id, body):
+        comment_id = self.identifier(comment_id, 'note ID')
+        issue = self.issue(task_id)
+        path = self.issue_path(task_id) + '/notes/' + comment_id
+        existing = self.validate_note(self.object(path), issue)
+        if existing['system'] or str(existing['id']) != comment_id:
+            die('GitLab note update requires a matching user comment — andon')
+        self.write_note(issue, body, comment_id)
+
+    def upsert_progress(self, task_id, body):
+        issue = self.issue(task_id)
+        matches = [c for c in self.issue_comments(issue) if c['body'].lstrip().startswith('[progress]')]
+        if len(matches) > 1:
+            die('GitLab issue contains duplicate managed progress notes — andon')
+        if matches and matches[0]['body'] == body:
+            return matches[0]['id']
+        return self.write_note(issue, body, matches[0]['id'] if matches else None)
+
+    def project_milestone(self, row):
+        self.identifier(row.get('id'), 'milestone')
+        self.identifier(row.get('iid'), 'milestone IID')
+        if (str(row.get('project_id')) != self.project_id() or
+                row.get('state') not in ('active', 'closed') or not isinstance(row.get('title'), str) or
+                (row.get('description') is not None and not isinstance(row['description'], str))):
+            die('GitLab REST returned a malformed milestone or mismatched project — andon')
+        return row
+
+    def milestone(self, feature_id):
+        iid = self.identifier(feature_id, 'featureId (project milestone IID)')
+        path = '/projects/%s/milestones' % self.project_id()
+        matches = list(self.pages(path, **{'iids[]': iid}))
+        if len(matches) != 1 or str(matches[0].get('iid')) != iid:
+            die('GitLab feature must match exactly one project milestone IID — andon')
+        return self.project_milestone(matches[0])
+
+    def probe(self, feature_id):
+        self.milestone(feature_id)
+
+    def milestone_path(self, milestone):
+        return '/projects/%s/milestones/%s' % (self.project_id(), milestone['id'])
+
+    def issue_milestone(self, issue):
+        milestone = issue.get('milestone')
+        if milestone is None:
+            return None
+        if not isinstance(milestone, dict):
+            die('GitLab REST returned a malformed issue milestone — andon')
+        if milestone.get('project_id') is None and milestone.get('group_id') is not None:
+            return None
+        return self.project_milestone(milestone)
+
+    def milestone_issues(self, milestone):
+        for issue in self.pages(self.milestone_path(milestone) + '/issues'):
+            self.validate_issue(issue)
+            if issue.get('issue_type', 'issue') != 'issue':
+                continue
+            parent = self.issue_milestone(issue)
+            # GitLab's milestone endpoint may also return issues with a
+            # same-titled group milestone. Only export the exact project one.
+            if parent is None and issue.get('milestone'):
+                continue
+            if parent is None or str(parent['id']) != str(milestone['id']):
+                die('GitLab REST returned an issue outside the requested milestone — andon')
+            yield issue
+
+    def current_feature_status(self, feature_id):
+        milestone = self.milestone(feature_id)
+        if milestone['state'] == 'closed':
+            return feature_generic_of('milestone closed')
+        description = milestone.get('description') or ''
+        start = '<!-- agent-squad:feature-state:start -->'
+        end = '<!-- agent-squad:feature-state:end -->'
+        if start in description or end in description:
+            _before, _marker, rest = description.partition(start)
+            name, _marker, _after = rest.partition(end)
+            if description.count(start) != 1 or description.count(end) != 1 or not _marker:
+                die('GitLab milestone has invalid managed feature-state markers — andon')
+            status = feature_status_by_name(name.strip())
+            if status.get('terminal') or status.get('kind') not in ('queued', 'working'):
+                die('GitLab open milestone has an invalid managed feature status — andon')
+            return status['name']
+        initial = initial_status()['name']
+        statuses = [self.issue_status(issue)[0] for issue in self.milestone_issues(milestone)]
+        if any(status != initial for status in statuses):
+            return next((s['name'] for s in FEATURE_STATUSES if s.get('kind') == 'working'), None)
+        return next((s['name'] for s in FEATURE_STATUSES if s.get('initial')), None)
+
+    def update_milestone(self, milestone, payload):
+        updated = self.project_milestone(self.object(
+            self.milestone_path(milestone), method='PUT', payload=payload))
+        if (str(updated['id']) != str(milestone['id']) or str(updated['iid']) != str(milestone['iid'])):
+            die('GitLab milestone update returned a mismatched milestone — andon')
+        return updated
+
+    def set_feature_state(self, feature_id, status):
+        milestone = self.milestone(feature_id)
+        target = 'closed' if feature_tool_value(status) == 'milestone closed' else 'active'
+        payload = {}
+        if milestone['state'] != target:
+            payload['state_event'] = 'close' if target == 'closed' else 'activate'
+        if target == 'active':
+            current = milestone.get('description') or ''
+            description = replace_managed_block(current, 'feature-state', status['name'])
+            if description != current:
+                payload['description'] = description
+        if payload and self.update_milestone(milestone, payload)['state'] != target:
+            die('GitLab milestone update did not return the requested state — andon')
+
+    def upsert_milestone_block(self, feature_id, key, body):
+        milestone = self.milestone(feature_id)
+        current = milestone.get('description') or ''
+        updated = replace_managed_block(current, key, body)
+        if current != updated:
+            result = self.update_milestone(milestone, {'description': updated})
+            if result.get('description') != updated:
+                die('GitLab milestone update did not return the requested description — andon')
+
+    def upsert_digest(self, feature_id, body):
+        self.upsert_milestone_block(feature_id, 'digest', body)
+
+    def upsert_deployment(self, feature_id, body):
+        self.upsert_milestone_block(feature_id, 'deployment', body)
+
+    def blocked_by(self, issue):
+        blockers = []
+        links, _headers = self.list_response(self.issue_path(issue['iid']) + '/links')
+        for link in links:
+            relation = link.get('link_type')
+            if relation not in ('relates_to', 'blocks', 'is_blocked_by'):
+                die('GitLab REST returned an unknown issue link type — andon')
+            if relation == 'is_blocked_by':
+                iid = self.identifier(link.get('iid'), 'blocking issue IID')
+                project = self.identifier(link.get('project_id'), 'blocking issue project')
+                blockers.append(iid if project == self.project_id() else 'gitlab:%s#%s' % (project, iid))
+        return blockers
+
+    def task_record(self, issue, status, raw):
+        assignee = issue.get('assignee')
+        if not assignee:
+            assignees = issue.get('assignees') or []
+            if not isinstance(assignees, list):
+                die('GitLab REST returned malformed issue assignees — andon')
+            assignee = assignees[0] if assignees else None
+        if assignee is not None and not isinstance(assignee, dict):
+            die('GitLab REST returned a malformed issue assignee — andon')
+        return {'taskId': issue['iid'], 'title': issue.get('title'), 'status': status, 'statusRaw': raw,
+                'assignee': (assignee or {}).get('username'), 'description': issue.get('description'),
+                'blockedBy': self.blocked_by(issue), 'labels': self.labels(issue),
+                'comments': self.issue_comments(issue), 'updatedAt': issue.get('updated_at'),
+                'revision': issue.get('updated_at')}
+
+    def export(self, feature_id):
+        return [self.task_record(issue, *self.issue_status(issue))
+                for issue in self.milestone_issues(self.milestone(feature_id))]
+
+    def scan(self, statuses):
+        wanted = set(statuses)
+        items = []
+        path = '/projects/%s/issues' % self.project_id()
+        for issue in self.pages(path, scope='all', issue_type='issue', order_by='created_at', sort='asc'):
+            self.validate_issue(issue)
+            milestone = self.issue_milestone(issue)
+            if milestone is None or not any(label.startswith('status:') for label in self.labels(issue)):
+                continue
+            generic, raw = self.issue_status(issue)
+            if generic in wanted:
+                record = self.task_record(issue, generic, raw)
+                record.update(featureId=milestone['iid'], featureTitle=milestone['title'])
+                items.append(record)
+        return items
+
+
 class Markdown:
     ROLE_PATTERN = r'[a-z0-9-]{1,80}'
     COMMENT_METADATA = (
@@ -2399,7 +2835,8 @@ class Markdown:
                 items.append(item)
         return items
 
-BACKENDS = {'Linear': Linear, 'Jira': Jira, 'GitHubIssues': GitHubIssues, 'Markdown': Markdown}
+BACKENDS = {'Linear': Linear, 'Jira': Jira, 'GitHubIssues': GitHubIssues,
+            'GitLabIssues': GitLabIssues, 'Markdown': Markdown}
 if ADAPTER in BACKENDS:
     backend = BACKENDS[ADAPTER]()
 else:
@@ -2636,7 +3073,7 @@ def op_comment_once(args):
         delivery_id, 'comment-delivery-id', structural=True)
     body = read_body(args[2])
     token = "delivery-id: %s" % delivery_id
-    if token not in body:
+    if token not in body.splitlines():
         body += "\n\n" + token
     body = protect_outbound_ticket_text(body, 'comment-body')
     if not backend.comment_exists(task_id, token):

@@ -4,6 +4,9 @@
 
 **From product intent to reviewed, tested, production-ready software — coordinated through the project board you already use.**
 
+Startup Factory posts agent progress, review findings, and completion updates directly to
+issues on GitLab.com and GitLab Self-Managed. [Set up the GitLab Issues adapter](adapters/GitLabIssues.md).
+
 **Open source · MIT licensed · Multi-model · Tracker-native · Cloud-agnostic · Fail-closed**
 
 AI made implementation faster. It did not make product delivery automatic.
@@ -397,7 +400,7 @@ in qualification.
 ```mermaid
 flowchart TB
     FACTORY["Startup Factory · Open source (MIT)<br/>Dispatch · review · release gates"]:::workflow
-    BOARD["Linear or Jira Cloud<br/>Status and approvals · API limits apply"]:::workflow
+    BOARD["Linear · Jira Cloud · GitLab<br/>Status and approvals · API limits apply"]:::workflow
     AGENTS["Agent teams<br/>Claude Code · Codex · other harnesses"]:::workflow
     FACTORY -->|Board updates| BOARD
     FACTORY -->|Dispatches| AGENTS
@@ -649,6 +652,7 @@ and review gates, execution, worktrees, dispatch, integration, and release.
 | **Linear** | Product-led startup and scale-up teams | [`adapters/Linear.md`](adapters/Linear.md) |
 | **Jira** | Established engineering and enterprise workflows | [`adapters/Jira.md`](adapters/Jira.md) |
 | **GitHub Issues** | Teams that keep planning close to the repository | [`adapters/GitHubIssues.md`](adapters/GitHubIssues.md) |
+| **GitLab Issues** | Teams that track work on GitLab.com or GitLab Self-Managed | [`adapters/GitLabIssues.md`](adapters/GitLabIssues.md) |
 | **Your own tool** | Internal systems or another project-management platform | [`adapters/_TEMPLATE.md`](adapters/_TEMPLATE.md) |
 
 The workflow speaks one generic vocabulary — `[feature]`, `[task]`, `[subtask]`, and configured statuses — while each adapter translates it into the selected tool.

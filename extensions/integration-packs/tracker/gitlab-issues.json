@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "tracker-gitlab-issues",
+  "kind": "tracker",
+  "displayName": "GitLab Issues tracker",
+  "summary": "Select GitLab Issues for GitLab.com or a GitLab Self-Managed instance.",
+  "compatibility": {
+    "minimumVersion": "0.5.4",
+    "platforms": ["darwin", "linux"],
+    "state": "supported"
+  },
+  "prerequisites": [
+    "Configure a GitLab project and its board labels. For GitLab Self-Managed, set the instance URL.",
+    "Supply an access token with the api scope in the operator environment."
+  ],
+  "credentials": {
+    "policy": "required-environment",
+    "required": ["GITLAB_TOKEN"]
+  },
+  "capability": {
+    "adapter": "GitLabIssues",
+    "teamMode": true
+  }
+}
