@@ -39,6 +39,7 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 - [See the factory work](#see-the-factory-work)
 - [This is not another coding copilot](#this-is-not-another-coding-copilot)
 - [The delivery loop](#the-delivery-loop)
+- [Agent evaluations](#agent-evaluations)
 - [First Factory Pro](#first-factory-pro)
 - [Meet the team](#meet-the-team)
 - [Six team presets](#six-team-presets)
@@ -357,6 +358,21 @@ flowchart LR
 ```
 
 Every stage has an owner, an allowed set of actions, and a visible handoff. The complete lifecycle is documented in [`reference/lifecycle.md`](reference/lifecycle.md), and the multi-agent protocol lives in [`reference/orchestration.md`](reference/orchestration.md).
+
+## Agent evaluations
+
+Would the Team Lead catch an approval from the wrong attempt? Would the
+Integrator proceed when every check is current? The [agent evaluation
+suite](evals/README.md) exercises 37 decisions across all 30 role briefs.
+Replay one recorded trial locally with Python 3.10 or later.
+
+```sh
+python3 bin/agent_evals.py grade --suite evals/agents.json --run evals/examples/role-trial.json
+```
+
+The [runner](bin/run_agent_evals.py) also prepares blind inputs for a new
+trial with your chosen model. Scores assess the decisions an agent reports.
+They have no authority over tracker updates, approvals, or releases.
 
 ## First Factory Pro
 
