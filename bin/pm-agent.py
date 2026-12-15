@@ -31,6 +31,7 @@ from typing import Callable, Iterator
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SKILL_DIR / "src"))
+sys.path.insert(0, str(SKILL_DIR / "bin"))
 
 from startup_factory_cli.config_values import (  # noqa: E402
     ConfigValueError,
@@ -2988,14 +2989,23 @@ def resolve_portfolio_policy(automation: dict) -> tuple[list[str], frozenset[str
 def has_launch_eligible_task(items: list[dict], launch_statuses: frozenset[str]) -> bool:
     """Return whether an authoritative normalized snapshot contains queued work."""
     eligible = False
+    if not all(isinstance(item, dict) for item in items):
+        raise MonitorError("tracker task record must be an object")
+    from task_metadata import triage_tasks
+
+    intake = triage_tasks(items)
     for item in items:
-        if not isinstance(item, dict):
-            raise MonitorError("tracker task record must be an object")
         status = item.get("status")
         if not isinstance(status, str) or not status or status != status.strip():
             raise MonitorError("tracker task status must be a canonical non-empty name")
         if status in launch_statuses:
-            eligible = True
+            identifier = str(item.get("taskId") or "")
+            result = intake[identifier]
+            if result["decision"] == "ready":
+                eligible = True
+            else:
+                print(f"pm-agent: deferred {safe_log_value(identifier)} "
+                      f"({result['decision']}, {result['reason']})")
     return eligible
 
 
@@ -3749,6 +3759,166 @@ def export_registered_feature(project: Path, env: dict[str, str], feature_id: st
     return payload["tasks"]
 
 
+def outcome_time(value: object) -> datetime:
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else ""))
+            if stamp.tzinfo is not None:
+                return stamp.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    raise MonitorError("outcome timestamp requires an explicit timezone")
+
+
+def outcome_number(value: object) -> bool:
+    return type(value) in (float, int) and -1e15 <= value <= 1e15
+
+
+def check_outcome(
+    entry: dict, goal: dict, project: Path, lifecycle_root: Path,
+    env: dict[str, str], config: dict, ignored_labels: tuple[str, ...], *, dry_run: bool,
+) -> None:
+    """Consume one completed measurement window for a protected release."""
+    fields = {"taskId", "metric", "target", "baseline", "windowSeconds", "observationFile"}
+    if (
+        not isinstance(goal, dict) or set(goal) != fields
+        or not isinstance(goal["taskId"], str) or not goal["taskId"].strip()
+        or not isinstance(goal["metric"], str)
+        or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,62}", goal["metric"])
+        or not outcome_number(goal["baseline"]) or not outcome_number(goal["target"])
+        or goal["target"] == goal["baseline"]
+        or type(goal["windowSeconds"]) is not int or not 60 <= goal["windowSeconds"] <= 31536000
+        or not isinstance(goal["observationFile"], str) or "\0" in goal["observationFile"]
+    ):
+        raise MonitorError("invalid outcome configuration")
+    if entry.get("state") != "deployed" or not isinstance(entry.get("lastReleaseJob"), dict):
+        raise MonitorError("outcome check requires a deployed generation with a release job")
+    identity = validate_release_job_identity(
+        entry["lastReleaseJob"].get("identity"), entry, Path(entry["repository"])
+    )
+    job_dir = lifecycle_root / "release-jobs" / identity["jobId"]
+    validate_release_job_directory(job_dir.parent)
+    validate_release_job_directory(job_dir, identity)
+    release = read_release_job_result(job_dir, identity)
+    if (release["state"] != "completed" or release["exitCode"] != 0
+            or {"authorityRevokedAt", "workerError", "timedOut"} & release.keys()
+            or release["completedAt"] != entry["lastReleaseJob"].get("completedAt")):
+        raise MonitorError("outcome requires a verified successful release")
+
+    feature = entry["featureId"]
+    label = safe_log_value(feature)
+    started = outcome_time(release["completedAt"])
+    now = utc_now()
+    seconds = goal["windowSeconds"]
+    window = (now - started) // timedelta(seconds=seconds)
+    receipt = job_dir / "outcome.json"
+    contract = hashlib.sha256(json.dumps(goal, sort_keys=True).encode()).hexdigest()
+    if receipt.exists() or receipt.is_symlink():
+        previous = load_private_json(receipt, "outcome receipt")
+        if (previous.get("contract") != contract or previous.get("jobId") != identity["jobId"]
+                or type(previous.get("window")) is not int
+                or previous.get("decision") not in {"achieved", "missed", "regressed"}):
+            raise MonitorError("outcome receipt does not match the protected goal")
+        entry["outcome"] = previous
+        if previous["decision"] == "regressed" or window <= previous["window"]:
+            return
+    if window < 1:
+        return
+
+    # Freeze the original observation before the first tracker write. An
+    # interrupted handoff must finish even if the monitor rolls to a new window.
+    pending = job_dir / "outcome-pending.json"
+    resuming = pending.exists() or pending.is_symlink()
+    if resuming:
+        handoff = load_private_json(pending, "pending outcome")
+        observation = handoff.get("observation")
+        if handoff.get("contract") != contract or not isinstance(observation, dict):
+            raise MonitorError("pending outcome does not match the protected goal")
+    else:
+        path = Path(goal["observationFile"])
+        if not path.is_absolute():
+            raise MonitorError("outcome observations require an absolute path")
+        if not path.exists() and not path.is_symlink():
+            print(f"pm-agent: {label} awaiting observation for window {window}")
+            return
+        path = validate_protected_config_path(path, "outcome observation")
+        require_external_automation_config(path, project)
+        observation = load_private_json(path, "outcome observation")
+    if (
+        set(observation) != {"jobId", "featureId", "metric", "window", "windowSeconds", "observedAt", "actual"}
+        or observation["jobId"] != identity["jobId"] or observation["featureId"] != feature
+        or observation["metric"] != goal["metric"]
+        or type(observation["windowSeconds"]) is not int or observation["windowSeconds"] != seconds
+        or type(observation["window"]) is not int or observation["window"] < 1
+        or not outcome_number(observation["actual"])
+    ):
+        raise MonitorError("outcome observation does not match the release and metric")
+    observed = outcome_time(observation["observedAt"])
+    if observed > now or (observed - started) // timedelta(seconds=seconds) != observation["window"]:
+        raise MonitorError("observation is outside its reporting interval")
+    if resuming:
+        if observation["window"] > window:
+            raise MonitorError("pending outcome is ahead of the reporting interval")
+        window = observation["window"]
+    elif observation["window"] != window:
+        print(f"pm-agent: {label} awaiting fresh observation for window {window}")
+        return
+    baseline, target, actual = goal["baseline"], goal["target"], observation["actual"]
+    direction = 1 if target > baseline else -1
+    achieved = direction * (actual - target) >= 0
+    recurrence = direction * (actual - baseline) <= 0
+    decision = "achieved" if achieved else "regressed" if recurrence else "missed"
+    end = started + timedelta(seconds=window * seconds)
+    report = {
+        "jobId": identity["jobId"], "contract": contract, "window": window, "decision": decision,
+        "metric": goal["metric"], "baseline": baseline, "target": target, "actual": actual,
+        "window_start": (end - timedelta(seconds=seconds)).isoformat(), "window_end": end.isoformat(),
+        "regressed": recurrence,
+    }
+    print(f"pm-agent: {label} outcome {decision} in window {window}")
+    if resuming and not recurrence:
+        raise MonitorError("pending outcome is not a recurrence")
+    if recurrence:
+        # Keep the original integrated work and receipts intact. A new task
+        # goes through design and review in the next feature generation.
+        tracker_env = dict(env, STARTUP_FACTORY_IGNORED_TASK_LABELS_JSON=json.dumps(list(ignored_labels)))
+        with tempfile.TemporaryDirectory(prefix="sf-outcome-") as directory:
+            items = export_registered_feature(project, tracker_env, feature, Path(directory) / "snapshot.json")
+        items, _ = partition_automated_tasks(items, ignored_labels)
+        observed_preset, reason = route(items, config)
+        board = load_json(SKILL_DIR / "config" / "statuses.config.json", "status config")
+        complete = {s["name"] for s in board["tasks"]["statuses"] if s.get("terminal") and s.get("requiresCommit")}
+        anchors = [item for item in items if item.get("taskId") == goal["taskId"]]
+        if (reason or observed_preset != entry.get("preset") or len(anchors) != 1
+                or anchors[0].get("status") not in complete):
+            raise MonitorError("outcome action lacks an authorized integrated source")
+        if read_release_job_result(job_dir, identity) != release:
+            raise MonitorError("release authority changed during outcome check")
+        if not dry_run:
+            if not resuming:
+                atomic_private_json(pending, {"contract": contract, "observation": observation})
+            delivery = "outcome-" + identity["jobId"]
+            post_once(
+                goal["taskId"], delivery,
+                "[outcome-regression]\nThe measured outcome returned to baseline or worse. "
+                "Open a fresh investigation and preserve the original integration evidence.\n\n— pm-agent",
+                root=project, env=tracker_env,
+            )
+            reopen_feature(project, tracker_env, feature, dry_run=False)
+            if env.get("TRACKER_ADAPTER") == "Markdown":
+                run(
+                    [tool_path("STARTUP_FACTORY_TRACKER_OPS", "tracker-ops.sh"),
+                     "outcome-followup", feature, goal["taskId"], delivery],
+                    cwd=project, env=dict(tracker_env, STARTUP_FACTORY_PM_SUPERVISOR="1"),
+                    label="record outcome investigation",
+                )
+    if not dry_run:
+        atomic_private_json(receipt, report)
+        if recurrence:
+            pending.unlink(missing_ok=True)
+        entry["outcome"] = report
+
+
 def one_pass(*, dry_run: bool) -> int:
     global COMMAND_TIMEOUT_SECONDS, RELEASE_TIMEOUT_SECONDS
     config, config_path, project, _interpreter = bootstrap_automation()
@@ -3890,6 +4060,21 @@ def one_pass(*, dry_run: bool) -> int:
                     f"run registry entry {safe_log_value(registry_feature_id)} has an invalid workspaceId"
                 )
         registered_at_start = set(features)
+        outcome_errors: list[str] = []
+        interrupted_outcomes: set[str] = set()
+        goals = config.get("outcomes", {})
+        if not isinstance(goals, dict):
+            raise MonitorError("outcomes must map feature IDs to protected goals")
+        for feature_id in sorted(registered_at_start.intersection(goals)):
+            entry = features[feature_id]
+            if entry.get("state") != "deployed":
+                continue
+            try:
+                check_outcome(entry, goals[feature_id], project, lifecycle_root, env,
+                              config, ignored_labels, dry_run=dry_run)
+            except (MonitorError, OSError, ValueError, RecursionError) as exc:
+                interrupted_outcomes.add(feature_id)
+                outcome_errors.append(f"outcome check for {safe_log_value(feature_id)}: {exc}")
 
         # A durable registration is not a durable authorization. Re-evaluate
         # every unfinished run from an exhaustive feature export before dispatch
@@ -3974,6 +4159,11 @@ def one_pass(*, dry_run: bool) -> int:
                     f"pm-agent: {safe_log_value(feature_id)} excludes "
                     f"{len(human_owned)} human-owned task(s)"
                 )
+            if (not entry.get("launchedAt") and not entry.get("releaseJob")
+                    and all(item.get("status") in launch_statuses for item in items)
+                    and not has_launch_eligible_task(items, launch_statuses)):
+                pause_registered_run(entry, "no queued work passed triage")
+                continue
             observed_preset, reason = route(items, config)
             if reason:
                 pause_registered_run(entry, reason)
@@ -4042,6 +4232,8 @@ def one_pass(*, dry_run: bool) -> int:
         new_count = 0
         limit = integer_setting(config, "maxFeaturesPerPass", 1, 1, 1000)
         for feature_id in sorted(groups):
+            if feature_id in interrupted_outcomes:
+                continue
             previous = features.get(feature_id)
             if previous is not None and previous.get("state") != "deployed":
                 continue
@@ -4205,6 +4397,7 @@ def one_pass(*, dry_run: bool) -> int:
                     "team": previous.get("team"),
                     "state": previous.get("state"),
                     "deployedAt": previous.get("deployedAt"),
+                    **({"outcome": previous["outcome"]} if "outcome" in previous else {}),
                     "headCommit": start_commit,
                     "evidenceWorkspace": str(repo / read_teamwork_root(project) / predecessor_team),
                 })
@@ -4276,7 +4469,7 @@ def one_pass(*, dry_run: bool) -> int:
             if skipped:
                 print(f"pm-agent: reconcileRegisteredRuns=false; skipped {skipped} registered run(s)")
         candidates.sort(key=lambda entry: (str(entry.get("discoveredAt") or ""), str(entry.get("featureId"))))
-        errors: list[str] = []
+        errors: list[str] = outcome_errors
         dispatch_env = dict(env)
         dispatch_env["STARTUP_FACTORY_IGNORED_TASK_LABELS_JSON"] = json.dumps(
             list(ignored_labels), separators=(",", ":")

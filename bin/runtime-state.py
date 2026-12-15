@@ -49,6 +49,7 @@ from task_metadata import (
     normalize_review_gates,
     parse_task_metadata,
     requires_strong_model,
+    triage_tasks,
 )
 from ticket_content_security import (
     ProtectedContent,
@@ -2527,6 +2528,17 @@ def cmd_claim(args) -> None:
     print(json.dumps(result, ensure_ascii=False))
 
 
+def require_triaged_task(payload: dict, task_id: str) -> None:
+    tasks = payload.get("tasks") or []
+    if not all(isinstance(t, dict) for t in tasks):
+        raise SystemExit("runtime-state: malformed triage snapshot")
+    intake = triage_tasks(tasks)
+    if len(intake) != len(tasks) or task_id not in intake:
+        raise SystemExit("runtime-state: ambiguous triage snapshot")
+    if intake[task_id]["decision"] != "ready":
+        raise SystemExit(f"runtime-state: triage deferred task ({intake[task_id]['decision']})")
+
+
 def cmd_claim_preflight(args) -> None:
     """Prove a tracker claim can be completed before any local/remote mutation."""
 
@@ -2545,6 +2557,7 @@ def cmd_claim_preflight(args) -> None:
     if len(matches) != 1:
         raise SystemExit("runtime-state: claim preflight task is absent or duplicated")
     task = matches[0]
+    require_triaged_task(payload, args.task)
     if task.get("status") != args.current_status:
         raise SystemExit("runtime-state: claim preflight task status is stale")
     key = safe_key(args.task)
@@ -2820,6 +2833,7 @@ def _cmd_packet_locked(args, config: dict[str, str | None]) -> None:
     if not task:
         raise SystemExit("runtime-state: task '%s' not present in %s" % (args.task, args.tasks))
 
+    require_triaged_task(payload, args.task)
     team = args.team
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,63}", team):
         raise SystemExit("runtime-state: canonical workspace has no safe team identity")

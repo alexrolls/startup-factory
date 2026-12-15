@@ -40,6 +40,9 @@ class SandboxLaunchTest(unittest.TestCase):
         self.assertIn("sandbox_guest_context.py", prompt)
         self.assertIn("submit-artifact.sh team feature T-1 1 backend", prompt)
         self.assertIn("one isolated task assignment", prompt)
+        self.assertIn("\nReview-Proof-Source: host\n", prompt)
+        self.assertNotIn("Review-Proof-Source: host", launch.guest_prompt(
+            "team-lead", "", "team", "feature", "T-1", 1, "gate").decode())
         self.assertLess(len(prompt.encode()), 65536)
 
     def test_doctor_preserves_exact_challenge_and_rejects_unknown_role(self):

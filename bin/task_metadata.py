@@ -292,3 +292,67 @@ def is_fast_task(task: dict, metadata: dict) -> bool:
         and len(files) <= 2
         and STRUCTURAL_FAST_RE.search(text)
     )
+
+
+def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
+    """Classify a single feature snapshot. Never treat a comment as a fact."""
+    decisions = {}
+    groups: dict[str, list[str]] = {}
+    for task in tasks:
+        identity = str(task.get("taskId") or "")
+        facts = {}
+        invalid = False
+        lines = str(task.get("description") or "").splitlines()
+        for line in lines:
+            field = re.match(r"^\s*triage(?:-([\w-]+))?\s*:(.*)$", line, re.I)
+            if not field:
+                continue
+            key, value = (field.group(1) or "").lower(), field.group(2).strip()
+            if (
+                key not in {"duplicate-of", "fixed-in", "question", "reproduction", "key"}
+                or key in facts or not value or len(value) > 512 or not value.isprintable()
+            ):
+                invalid = True
+                break
+            facts[key] = value
+
+        repro = facts.get("reproduction", "").lower()
+        match_key = facts.get("key")
+        duplicate = facts.get("duplicate-of")
+        fixed = facts.get("fixed-in")
+        defect = any(
+            match.group(1).lower() == "work-kind" and match.group(2).strip().lower() == "defect"
+            for line in lines if (match := METADATA_RE.match(line))
+        )
+        if (
+            invalid or repro not in {"", "reproduced", "failed", "pending", "passes"}
+            or (match_key and not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,95}", match_key))
+            or (duplicate and (duplicate == identity or fixed))
+            or (fixed and (not re.fullmatch("[0-9a-f]{40}", fixed) or repro != "passes"))
+        ):
+            decision, reason = "needs-clarification", "invalid-evidence"
+        elif "question" in facts:
+            decision, reason = "needs-clarification", "open-question"
+        elif duplicate:
+            decision, reason = "duplicate", "linked-report"
+        elif fixed:
+            decision, reason = "already-fixed", "verified-revision-reported"
+        elif repro in {"failed", "passes"}:
+            decision, reason = "unreproducible", "reproduction-failed"
+        elif repro == "pending" or (defect and not repro):
+            decision, reason = "needs-clarification", "missing-reproduction"
+        else:
+            decision, reason = "ready", "reproduced" if repro else "no-blocking-evidence"
+        decisions[identity] = {"decision": decision, "reason": reason}
+        if match_key and decision in {"ready", "already-fixed"}:
+            groups.setdefault(match_key, []).append(identity)
+
+    for identities in groups.values():
+        # Stable under pagination and ordering. A reported fix takes precedence.
+        primary = min(identities, key=lambda i: (decisions[i]["decision"] != "already-fixed", i))
+        for identity in identities:
+            if identity != primary and decisions[identity]["decision"] == "ready":
+                decisions[identity] = {
+                    "decision": "duplicate", "reason": "matching-key", "duplicateOf": primary,
+                }
+    return decisions

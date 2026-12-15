@@ -60,7 +60,12 @@ is context, not a trigger.
    sceptical-architect independently challenges the plan and both architects
    must approve it. Every task also declares applicable supporting gates with
    `review-gates: qa`, `review-gates: security`, or both; absence means neither
-   specialist gate is required. Startup Factory launches and owns the team after this point;
+   specialist gate is required. Before launch, the principal architect records
+   `triage-reproduction: reproduced` in a defect description only after verifying
+   the failure. Use `triage-reproduction: pending` while evidence is missing.
+   The lead checks the complete feature export with `bin/triage.py` per
+   `reference/delivery-loop.md`. Defer unready tasks and keep independent
+   ready work moving. Startup Factory launches and owns the team after this point;
    no Superpowers execution/worktree/subagent workflow runs alongside it.
 3. **Design gate — every [task].** The implementer posts a `[design-note]` that
    registers its exports in the contract registry
@@ -69,7 +74,8 @@ is context, not a trigger.
    architect independently answers `[sceptical-design-approved]` or
    `[sceptical-design-pushback]`. No code before both approvals.
    Cite affected code by stable `path::symbol (approx line)`, not bare line
-   numbers. A `work-kind: defect` [task] first reproduces the failure; its note
+   numbers. For `work-kind: defect`, the implementer independently reproduces
+   the reported failure. The design note
    must include `Root cause:` with evidence and the failing regression test that
    will be written before the fix. Either architect pushes back if these are
    missing.
@@ -92,6 +98,9 @@ is context, not a trigger.
    self-validation with every exact configured `VALIDATE_*` command (or the
    configured `VALIDATE_SCRIPT`) before requesting review. Scoped substitutes
    are not evidence for a broader configured command.
+   Follow `reference/review-proof.md` for the required failing and passing
+   regression runs on defects and any named preview check. Reviewers verify
+   the actual results for the exact base and candidate.
 5. **Review board.** When implementation matches the specification and is nearly
    releasable, move the [task] to `[Review]` (mapped to `In Review`) and generate
    one exact review package. The Team Lead, Principal Architect, and Sceptical

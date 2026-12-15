@@ -1339,7 +1339,8 @@ PY
 )" || return 1
       broker_python "$SKILL_DIR/bin/review_evidence.py" bind-request \
         "$staged_body" "$base" "$head" "$package_digest" "$candidate" \
-        --review-gates "$review_gates" || return 1
+        --review-gates "$review_gates" --repo "$repo" \
+        --snapshot "$current_snapshot" --task "$task" --delivery "$delivery" || return $?
       if ! binding="$(python3 - "$base" "$head" "$package_digest" <<'PY'
 import json,sys
 print(json.dumps({'kind':'review-request','base':sys.argv[1],'head':sys.argv[2],'package':sys.argv[3]}, separators=(',',':')))
@@ -1369,6 +1370,7 @@ PY
   commit_publish_body "$entry" "$candidate" "$binding" >/dev/null || return 1
 }
 
+proof_pending=0
 if [ -n "$only" ]; then
   set -- "$only"
 else
@@ -1446,8 +1448,8 @@ PY
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
   entry="$(printf '%s' "$staged_assignment" | python3 -c 'import json,sys; print(json.load(sys.stdin)["entryPath"])')" \
     || { rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true; reject_entry "$source_entry"; [ -z "$only" ] || exit 1; continue; }
-  _json_fields="$(json_fields stagedBodyPath brokerPhase < "$entry")"
-  IFS=$'\x1f' read -r staged_body phase <<< "$_json_fields"
+  _json_fields="$(json_fields stagedBodyPath brokerPhase publishBodyPath < "$entry")"
+  IFS=$'\x1f' read -r staged_body phase previous_body <<< "$_json_fields"
 
   if [ "$phase" = "pending" ]; then
     # Author once, then export and author/compare once more immediately before
@@ -1462,7 +1464,19 @@ PY
     elif [ "$authority_status" -ne 0 ]; then
       publish_ok=no
     fi
-    [ "$publish_ok" = yes ] && prepare_publish_body "$entry" "$marker" "$task" "$delivery" "$staged_body" "$authorized_actor" "$authorized_reviewer_context" || publish_ok=no
+    if [ "$publish_ok" = yes ]; then
+      prepare_status=0
+      prepare_publish_body "$entry" "$marker" "$task" "$delivery" "$staged_body" "$authorized_actor" "$authorized_reviewer_context" || prepare_status=$?
+      # Only an unbound request may wait for its host evidence. Loss after
+      # binding is a changed delivery and follows the normal rejection path.
+      if [ "$prepare_status" -eq 75 ] && [ "$previous_body" = None ]; then
+        cleanup_snapshot
+        rm -f "$owner_file"; rmdir "$lock" 2>/dev/null || true
+        proof_pending=75
+        continue
+      fi
+      if [ "$prepare_status" -ne 0 ]; then publish_ok=no; fi
+    fi
     if [ "$publish_ok" = yes ]; then
       cleanup_snapshot
       authority_status=0
@@ -1588,3 +1602,4 @@ PY
   echo "published [$marker] for $task ($delivery)"
 done
 cleanup_snapshot
+exit "$proof_pending"

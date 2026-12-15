@@ -70,6 +70,11 @@ fi
 # exactly one shard, including the optional Node test in core.
 TEST_INVENTORY=(
   "python|tests/test-runner-test.py|smoke|core"
+  "python|tests/agent-evals-test.py|smoke|core"
+  "python|tests/run-agent-evals-test.py|smoke|core"
+  "python|tests/delivery-loop-test.py|smoke|core"
+  "python|tests/review-proof-test.py|smoke|core"
+  "python|tests/task-services-test.py|smoke|core"
   "python|tests/authority-bootstrap-test.py|smoke|core"
   "python|tests/machine-setup-test.py|smoke|core"
   "python|tests/machine-login-test.py|smoke|core"

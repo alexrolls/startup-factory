@@ -39,13 +39,14 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 - [See the factory work](#see-the-factory-work)
 - [This is not another coding copilot](#this-is-not-another-coding-copilot)
 - [The delivery loop](#the-delivery-loop)
+- [Agent evaluations](#agent-evaluations)
 - [First Factory Pro](#first-factory-pro)
 - [Meet the team](#meet-the-team)
 - [Six team presets](#six-team-presets)
 - [Bring your own agents, tracker, and stack](#bring-your-own-agents-tracker-and-stack)
 - [Choose how much autonomy you want](#choose-how-much-autonomy-you-want)
 - [Safety is part of the architecture](#safety-is-part-of-the-architecture)
-- [What's new](#whats-new-in-055)
+- [What's new](#whats-new-in-060)
 - [Documentation](#documentation)
 - [Project status](#project-status)
 - [Contributing](#contributing)
@@ -336,13 +337,12 @@ Startup Factory is the coordination and governance layer around the coding agent
 
 ## The delivery loop
 
-Startup Factory is a process, not a bag of prompts:
-
-**Plan -> Design -> Challenge -> Build -> Review -> Integrate -> Release -> Verify -> Learn**
+**Triage → Plan → Design → Challenge → Build → Review → Integrate → Release → Measure**
 
 ```mermaid
 flowchart LR
-    A[Product intent] --> B[Product plan]
+    A[Product intent] --> T[Intake triage]
+    T -->|ready| B[Product plan]
     B --> C[Architecture]
     C --> D[Adversarial challenge]
     D --> E[Task workers in isolated worktrees]
@@ -353,10 +353,33 @@ flowchart LR
     G --> H[Ready to deploy]
     H --> I[Protected release]
     I --> J[Production verification]
-    J --> K[Retrospective and reusable learnings]
+    J --> K[Measure outcomes]
+    K -->|recurrence| T
 ```
 
 Every stage has an owner, an allowed set of actions, and a visible handoff. The complete lifecycle is documented in [`reference/lifecycle.md`](reference/lifecycle.md), and the multi-agent protocol lives in [`reference/orchestration.md`](reference/orchestration.md).
+
+For example, a retry sends a second invoice notification. [Triage](reference/delivery-loop.md)
+groups matching reports and defers a defect until someone can reproduce it.
+The builder [runs the same regression test](reference/review-proof.md) before
+and after the fix. Reviewers see both revisions and the preview result. After
+release, the supervisor checks the measured duplicate rate against the goal
+and reopens the feature if it returns to baseline.
+
+## Agent evaluations
+
+Would the Team Lead catch an approval from the wrong attempt? Would the
+Integrator proceed when every check is current? The [agent evaluation
+suite](evals/README.md) exercises 37 decisions across all 30 role briefs.
+Replay one recorded trial locally with Python 3.10 or later.
+
+```sh
+python3 bin/agent_evals.py grade --suite evals/agents.json --run evals/examples/role-trial.json
+```
+
+The [runner](bin/run_agent_evals.py) also prepares blind inputs for a new
+trial with your chosen model. Scores assess the decisions an agent reports.
+They have no authority over tracker updates, approvals, or releases.
 
 ## First Factory Pro
 
@@ -366,6 +389,12 @@ Startup Factory is the MIT-licensed delivery engine. It coordinates work through
 your board and governs reviews, integration, and release. **First Factory Pro**
 is the commercial companion for teams that want fast access to agent context,
 private evidence, and tighter control over where agents run.
+
+Pro can also search permitted incident summaries across projects, collect
+private diffs, screenshots and traces in a reviewer inbox, and compare review
+time, cost per accepted change, regressions and business outcomes. Each
+additional project requires its own authenticated identity. The open-source
+tools work independently of the Pro service.
 
 ### Keep the board fast as agent traffic grows
 
@@ -723,6 +752,23 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/automation.md`](reference/automation.md)
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
+
+## What's new in 0.6.0
+
+| Capability | How to use it |
+| --- | --- |
+| [Agent evaluations](evals/README.md) | Replay 37 scenarios across 30 roles, or run a candidate against blind inputs. |
+| [Intake triage](reference/delivery-loop.md#triage-before-launch) | Run `python3 bin/triage.py tasks.json` on a feature export to explain which tasks can proceed. |
+| [Regression and preview evidence](reference/review-proof.md) | Collect failure and success evidence against exact commits, plus a named preview check when requested. |
+| [Task services](reference/task-services.md) | Give an isolated job a named private operation while its host retains the credential. Requires a compatible relay. |
+| [Outcome checks](reference/delivery-loop.md#schedule-post-release-measurements) | Define a baseline, target and window in protected automation settings. Supply observations from your monitor. |
+
+**Before upgrading**, finish any already-integrated defects or preview
+changes awaiting release with the previous pinned version. Keep those
+approvals and receipts intact. For open defects, confirm the problem and
+record `triage-reproduction: reproduced`. Refresh in-flight reviews with
+the collector's proof. One-pass Docker jobs can ask the host to attach
+proof after import. Automation, release and external services remain opt-in.
 
 ## What's new in 0.5.5
 

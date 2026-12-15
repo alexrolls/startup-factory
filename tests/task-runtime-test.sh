@@ -565,14 +565,19 @@ Evidence: focused tests passed
 
 - backend
 EOF
+sed 's/^round: 1$/Review-Proof-Source: host/' review.md > review-host.md
 pre_review_delivery_count="$(grep -c 'delivery-id:' "$FID" || true)"
 cat > task-review-submit-probe.sh <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+"$STARTUP_FACTORY_CANONICAL_REPO/.agent-squad/bin/submit-artifact.sh" \
+  "$STARTUP_FACTORY_TEAM" "$STARTUP_FACTORY_FEATURE_ID" "$STARTUP_FACTORY_TASK_ID" \
+  "$STARTUP_FACTORY_ATTEMPT" "$STARTUP_FACTORY_ROLE" review-request \
+  "$STARTUP_FACTORY_CANONICAL_REPO/review.md" Review > "$STARTUP_FACTORY_CANONICAL_WORKSPACE/defect-entry.path"
 entry="$("$STARTUP_FACTORY_CANONICAL_REPO/.agent-squad/bin/submit-artifact.sh" \
   "$STARTUP_FACTORY_TEAM" "$STARTUP_FACTORY_FEATURE_ID" "$STARTUP_FACTORY_TASK_ID" \
   "$STARTUP_FACTORY_ATTEMPT" "$STARTUP_FACTORY_ROLE" review-request \
-  "$STARTUP_FACTORY_CANONICAL_REPO/review.md" Review)"
+  "$STARTUP_FACTORY_CANONICAL_REPO/review-host.md" Review)"
 printf '%s\n' "$entry" > "$STARTUP_FACTORY_CANONICAL_WORKSPACE/review-entry.path"
 EOF
 chmod +x task-review-submit-probe.sh
@@ -585,6 +590,53 @@ wait_for_nonempty .teamwork/feature-runtime/review-entry.path \
 entry="$(cat .teamwork/feature-runtime/review-entry.path)"
 sed_i 's|^TASK_STRONG_CMD=.*|TASK_STRONG_CMD="cat {prompt_file} > task-strong-prompt.txt"|' "$CFG"
 check "scribe mode leaves a durable outbox entry" test -f "$entry"
+
+# A signed request and matching diff still need proof when the authoritative
+# description identifies a defect. The negative control uses a separate entry.
+cp "$FID" "$TMP/before-defect.md"
+python3 - "$FID" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "track: backend", "track: backend\nwork-kind: defect\ntriage-reproduction: reproduced"
+))
+PY
+refuse "broker refuses a defect without regression proof" "review proof required" \
+  .agent-squad/bin/process-outbox.sh feature-runtime "$FID" "$(cat .teamwork/feature-runtime/defect-entry.path)"
+check "missing proof never publishes a review" test "$(grep -c 'delivery-id:' "$FID" || true)" = "$pre_review_delivery_count"
+cp "$TMP/before-defect.md" "$FID"
+
+# The guest signed its request before the host knew the accepted commit.
+# The first broker pass must preserve the entry and its unique delivery ID.
+proof_status=0
+.agent-squad/bin/process-outbox.sh feature-runtime "$FID" "$entry" \
+  > "$TMP/proof-request.log" 2>&1 || proof_status=$?
+check "missing host evidence returns temporary failure" test "$proof_status" -eq 75
+check "the signed host request remains pending" test -f "$entry"
+check "missing host proof writes nothing" cmp "$TMP/before-defect.md" "$FID"
+python3 - "$TMP/proof-request.log" "$LIFECYCLE_ROOT" "$wt" <<'PY'
+import json, os, re, subprocess, sys
+from pathlib import Path
+request, lifecycle, worktree = sys.argv[1:]
+match = re.search(
+    r"host proof missing delivery=(delivery-[0-9a-f]{32}) base=([0-9a-f]{40}) head=([0-9a-f]{40})",
+    Path(request).read_text(),
+)
+assert match, "broker did not provide an exact proof request"
+delivery, base, head = match.groups()
+assert head == subprocess.check_output(["git", "-C", worktree, "rev-parse", "HEAD"], text=True).strip()
+assert base == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+proofs = Path(lifecycle) / "review-proofs"
+proofs.mkdir(mode=0o700)
+raw = subprocess.check_output([
+    sys.executable, ".agent-squad/bin/review-proof.py", "--base", base, "--head", head,
+    "--preview-check", "endpoint", "--preview-argv",
+    json.dumps([sys.executable, "-c", "from src.endpoint import endpoint; print(endpoint())"]),
+])
+with os.fdopen(os.open(proofs / (delivery + ".md"), os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o400), "wb") as file:
+    file.write(raw)
+PY
 
 # An adapter outage is not evidence that a valid entry is forged. The broker
 # must stop and leave the entry pending for the next scheduler pass.
@@ -843,6 +895,9 @@ import json,re,sys
 d=json.load(open(sys.argv[1])); body=open(d['publishBodyPath']).read()
 assert d['brokerPhase'] == 'published'
 assert d['deliveryId'].startswith('delivery-') and d['deliveryId'] != d['id']
+assert "Review-Proof-Source: host\nProof-Summary:" in body
+assert "preview endpoint passed\nReview-Proof: " in body
+assert "Proof-Summary:" not in open(d["stagedBodyPath"]).read()
 assert re.search(r'(?m)^Review-Base-Commit: [0-9a-f]{40}$', body)
 assert re.search(r'(?m)^Task-Branch-Head: [0-9a-f]{40}$', body)
 assert re.search(r'(?m)^Review-Package-SHA256: sha256:[0-9a-f]{64}$', body)
