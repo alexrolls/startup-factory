@@ -23,6 +23,7 @@ from task_metadata import (
     normalize_review_gates,
     parse_task_metadata,
     required_review_gates,
+    triage_tasks,
 )
 
 
@@ -593,6 +594,19 @@ def main() -> None:
                     file=sys.stderr,
                 )
 
+    # Select actions only. Preserve the complete dependency and release snapshot.
+    intake = triage_tasks(all_tasks)
+    for task in tasks:
+        result = intake[str(task["taskId"])]
+        if (task.get("status") in {queued_status, working_status}
+                and result["decision"] != "ready"):
+            print(f"dispatch: deferred {task['taskId']!r} "
+                  f"({result['decision']}, {result['reason']})", file=sys.stderr)
+    tasks = [
+        task for task in tasks
+        if task.get("status") not in {queued_status, working_status}
+        or intake[str(task["taskId"])]["decision"] == "ready"
+    ]
     design_queue = [
         str(task["taskId"])
         for task in tasks

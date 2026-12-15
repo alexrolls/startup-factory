@@ -20,6 +20,13 @@ skill's directory):
 - `reference/team-roles.md` — status ownership (only if `TEAM_MODE=true`)
 - `reference/orchestration.md` — multi-agent protocol (mailboxes, gates, task holds)
 - `reference/dispatch.md` — who converts tracker/mailbox events into role launches (the loop lives outside the agent)
+- `bin/triage.py` + `reference/delivery-loop.md` — classify intake before launch.
+  Record reproduction for declared defects and set protected outcome goals for
+  measured features. Keep deferred tasks visible to dependency checks.
+- `bin/review-proof.py` + `reference/review-proof.md` — collect regression proof
+  for defects and named preview evidence before requesting review
+- `bin/task_services.py` + `reference/task-services.md` — use named private
+  operations through a task-scoped relay when enrolled
 - `reference/automation.md` + `config/automation.config.json` + `bin/pm-agent.py` — board-wide cron/service reconciliation and team routing
 - `reference/guardrails.md` + `config/guardrails.config.json` + `bin/policy-check.py` — immutable deny/approval/allow boundary
 - `reference/deployment.md` + `config/deployment.config.json` + `bin/release-feature.py` — recoverable provider-neutral production delivery

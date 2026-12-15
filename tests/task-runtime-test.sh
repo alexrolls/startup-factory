@@ -569,6 +569,10 @@ pre_review_delivery_count="$(grep -c 'delivery-id:' "$FID" || true)"
 cat > task-review-submit-probe.sh <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+"$STARTUP_FACTORY_CANONICAL_REPO/.agent-squad/bin/submit-artifact.sh" \
+  "$STARTUP_FACTORY_TEAM" "$STARTUP_FACTORY_FEATURE_ID" "$STARTUP_FACTORY_TASK_ID" \
+  "$STARTUP_FACTORY_ATTEMPT" "$STARTUP_FACTORY_ROLE" review-request \
+  "$STARTUP_FACTORY_CANONICAL_REPO/review.md" Review > "$STARTUP_FACTORY_CANONICAL_WORKSPACE/defect-entry.path"
 entry="$("$STARTUP_FACTORY_CANONICAL_REPO/.agent-squad/bin/submit-artifact.sh" \
   "$STARTUP_FACTORY_TEAM" "$STARTUP_FACTORY_FEATURE_ID" "$STARTUP_FACTORY_TASK_ID" \
   "$STARTUP_FACTORY_ATTEMPT" "$STARTUP_FACTORY_ROLE" review-request \
@@ -585,6 +589,22 @@ wait_for_nonempty .teamwork/feature-runtime/review-entry.path \
 entry="$(cat .teamwork/feature-runtime/review-entry.path)"
 sed_i 's|^TASK_STRONG_CMD=.*|TASK_STRONG_CMD="cat {prompt_file} > task-strong-prompt.txt"|' "$CFG"
 check "scribe mode leaves a durable outbox entry" test -f "$entry"
+
+# A signed request and matching diff still need proof when the authoritative
+# description identifies a defect. The negative control uses a separate entry.
+cp "$FID" "$TMP/before-defect.md"
+python3 - "$FID" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "track: backend", "track: backend\nwork-kind: defect\ntriage-reproduction: reproduced"
+))
+PY
+refuse "broker refuses a defect without regression proof" "review proof required" \
+  .agent-squad/bin/process-outbox.sh feature-runtime "$FID" "$(cat .teamwork/feature-runtime/defect-entry.path)"
+check "missing proof never publishes a review" test "$(grep -c 'delivery-id:' "$FID" || true)" = "$pre_review_delivery_count"
+cp "$TMP/before-defect.md" "$FID"
 
 # An adapter outage is not evidence that a valid entry is forged. The broker
 # must stop and leave the entry pending for the next scheduler pass.

@@ -1339,7 +1339,8 @@ PY
 )" || return 1
       broker_python "$SKILL_DIR/bin/review_evidence.py" bind-request \
         "$staged_body" "$base" "$head" "$package_digest" "$candidate" \
-        --review-gates "$review_gates" || return 1
+        --review-gates "$review_gates" --repo "$repo" \
+        --snapshot "$current_snapshot" --task "$task" || return 1
       if ! binding="$(python3 - "$base" "$head" "$package_digest" <<'PY'
 import json,sys
 print(json.dumps({'kind':'review-request','base':sys.argv[1],'head':sys.argv[2],'package':sys.argv[3]}, separators=(',',':')))

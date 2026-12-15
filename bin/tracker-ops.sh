@@ -79,7 +79,7 @@ ARGS = sys.argv[2:]
 # scan's first argument is an output path and deliberately has no target check.
 TARGETED_OPERATIONS = {
     'probe', 'change-token', 'state', 'feature-state', 'feature-reopen',
-    'task-reopen', 'comment', 'comment-once', 'update-comment', 'upsert-progress',
+    'outcome-followup', 'task-reopen', 'comment', 'comment-once', 'update-comment', 'upsert-progress',
     'upsert-digest', 'upsert-deployment', 'claim', 'record-denial', 'integrate',
     'export', 'comments',
 }
@@ -3017,6 +3017,38 @@ def op_feature_reopen(args):
             (target_name, observed))
     print("%s reopened [%s] → [%s]" % (feature_id, current_name, target_name))
 
+def op_outcome_followup(args):
+    if (len(args) != 3 or ADAPTER != 'Markdown' or
+            os.environ.get('STARTUP_FACTORY_PM_SUPERVISOR') != '1'):
+        die("outcome-followup requires the Markdown PM supervisor")
+    feature, source, delivery = args
+    path, number = backend.split_task_id(source)
+    if path != feature or not re.fullmatch(r'outcome-release-[0-9a-f]{32}', delivery):
+        die("invalid outcome follow-up identity")
+    current = fresh_task_status(source)
+    if not status_by_name(current).get('requiresCommit'):
+        die("outcome source is no longer integrated")
+    if not backend.comment_exists(source, 'delivery-id: ' + delivery):
+        die("outcome notice is missing")
+    if feature_status_by_name(backend.current_feature_status(feature)).get('kind') != 'queued':
+        die("outcome feature is no longer queued")
+    text = backend.load(feature)
+    marker = 'outcome-investigation: ' + delivery
+    if marker in text.splitlines():
+        return
+    numbers = re.findall(r'^## (\d+) ', text, re.M)
+    next_id = max(int(n) for n in numbers) + 1
+    section = (
+        f"## {next_id} Investigate recurring outcome from [task] {number} {tool_value(initial_status())}\n\n"
+        f"work-kind: research\n{marker}\n"
+        "Reproduce the recurrence and propose a fix with a regression test.\n"
+    )
+    if backend.load(feature) != text:
+        die("feature changed during outcome handoff")
+    backend.save(feature, text.rstrip() + '\n\n' + section)
+    if marker not in backend.load(feature).splitlines():
+        die("outcome follow-up did not read back")
+
 def op_task_reopen(args):
     if len(args) != 2:
         die("usage: task-reopen <taskId> <Status>")
@@ -3417,10 +3449,10 @@ def op_scan(args):
 OPS = {'probe': op_probe, 'change-token': op_change_token, 'state': op_state, 'comment': op_comment, 'comment-once': op_comment_once, 'update-comment': op_update_comment,
        'upsert-progress': op_upsert_progress, 'upsert-digest': op_upsert_digest,
        'upsert-deployment': op_upsert_deployment, 'feature-state': op_feature_state,
-       'feature-reopen': op_feature_reopen, 'task-reopen': op_task_reopen,
+       'feature-reopen': op_feature_reopen, 'outcome-followup': op_outcome_followup, 'task-reopen': op_task_reopen,
        'claim': op_claim, 'record-denial': op_record_denial, 'integrate': op_integrate,
        'export': op_export, 'scan': op_scan, 'comments': op_comments}
 if not ARGS or ARGS[0] not in OPS:
-    die("usage: tracker-ops.sh {probe|change-token|state|feature-state|feature-reopen|task-reopen|comment|comments|comment-once|update-comment|upsert-progress|upsert-digest|upsert-deployment|claim|record-denial|integrate|export|scan} ...")
+    die("usage: tracker-ops.sh {probe|change-token|state|feature-state|feature-reopen|outcome-followup|task-reopen|comment|comments|comment-once|update-comment|upsert-progress|upsert-digest|upsert-deployment|claim|record-denial|integrate|export|scan} ...")
 OPS[ARGS[0]](ARGS[1:])
 PYEOF

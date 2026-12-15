@@ -707,6 +707,20 @@ class ReviewEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "team-lead approval must be newer"):
             validate(data, "TASK-1", base=BASE, head=HEAD, package=PACKAGE)
 
+    def test_replay_requires_proof_despite_signed_approvals_and_bad_metadata(self):
+        data = approved_snapshot()
+        for description in (
+            "work-kind: defect",
+            "WORK-KIND: DEFECT\nmodel-profile: bad",
+            "work-kind: defect\nwork-kind: change",
+            "preview-check: staging",
+        ):
+            data["tasks"][0]["description"] = description
+            with self.subTest(description=description), self.assertRaisesRegex(
+                EvidenceError, "proof"
+            ):
+                validate(data, "TASK-1", base=BASE, head=HEAD, package=PACKAGE)
+
     def test_review_gate_metadata_drift_invalidates_the_request(self):
         data = approved_snapshot(("qa",))
         require_qa(data)

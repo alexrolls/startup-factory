@@ -660,6 +660,12 @@ always clean; anything broken on the branch is ours to fix or file (Scenario 6).
 
 ## Evidence and re-execution — verify instead of re-derive
 
+For `work-kind: defect`, include [regression proof](review-proof.md) from
+the exact review base and task head in the request. For `preview-check: ID`,
+include a successful matching preview in that same proof. Reviewers verify
+the actual failure and result independently. The broker checks the reported
+digests and the test at the committed head. It never runs a submitted command.
+
 Every validated command in a `[review-request]` carries an evidence record:
 
 ```

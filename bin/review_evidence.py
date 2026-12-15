@@ -18,8 +18,9 @@ from broker_evidence import (  # noqa: E402
     EvidenceError as BrokerEvidenceError,
     verify_review_publication,
 )
-from delivery_profile import assess_review_diff  # noqa: E402
+from delivery_profile import DeliveryProfileError, _git, assess_review_diff  # noqa: E402
 from task_metadata import (  # noqa: E402
+    METADATA_RE,
     normalize_review_gates,
     parse_task_metadata,
     profile_forced_review_gates,
@@ -265,6 +266,133 @@ def insert_provenance(body: str, additions: list[str]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+PROOF_ID = re.compile(r"[a-z][a-z0-9-]{0,62}")
+PROOF_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+/-]{0,239}")
+
+
+def proof_digest(value: bytes) -> str:
+    return "sha256:" + hashlib.sha256(value).hexdigest()
+
+
+def proof_json(record: object) -> str:
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def regression_blob(repo: Path, head: str, path: str) -> bytes:
+    if (
+        not isinstance(path, str)
+        or not PROOF_PATH.fullmatch(path)
+        or any(p in {"", ".", "..", ".git"} for p in path.lower().split("/"))
+    ):
+        raise EvidenceError("review proof requires a canonical test path")
+    try:
+        entry = _git(repo, "ls-tree", "-z", head, "--", ":(literal)" + path)
+        if not entry.startswith((b"100644 blob ", b"100755 blob ")):
+            raise EvidenceError("review proof test must be a regular file at HEAD")
+        return _git(repo, "cat-file", "blob", head + ":" + path)
+    except DeliveryProfileError as exc:
+        raise EvidenceError("review proof test is unreadable at HEAD") from exc
+
+
+def proof_lines(record: dict) -> str:
+    notes = []
+    if record["regression"]:
+        notes.append(f"{record['regression']['test']} failed at base and passed at head")
+    if record["preview"]:
+        notes.append(f"preview {record['preview']['check']} passed")
+    summary = f"{record['base'][:12]} to {record['head'][:12]} — " + ", ".join(notes)
+    return f"Proof-Summary: {summary}\nReview-Proof: {proof_json(record)}"
+
+
+def validate_proof(task: dict, body: str, repo: Path, base: str, head: str) -> None:
+    """Verify producer evidence before publication and again at integration."""
+    # Inspect the declarations independently. The high-risk metadata fallback
+    # used for routing must never erase a defect's proof requirement.
+    description = str(task.get("description") or "").splitlines()
+    kinds = [
+        match.group(2) for line in description
+        if (match := METADATA_RE.match(line)) and match.group(1).lower() == "work-kind"
+    ]
+    previews = [
+        match.group(1) for line in description
+        if (match := re.match(r"(?i)^\s*preview-check\s*:(.*)$", line))
+    ]
+    kind = kinds[0].strip().lower() if kinds else None
+    preview = previews[0].strip() if previews else None
+    if (
+        len(kinds) > 1
+        or kind not in {None, "defect", "change", "operations", "research"}
+        or len(previews) > 1
+        or (preview is not None and not PROOF_ID.fullmatch(preview))
+    ):
+        raise EvidenceError("review proof requirements are ambiguous or invalid")
+    lines = [
+        line for line in normalize(body).splitlines()
+        if re.match(r"(?i)^\s*(review-proof|proof-summary)\s*:", line)
+    ]
+    if not lines and kind != "defect" and preview is None:
+        return
+    if len(lines) != 2 or not lines[1].startswith("Review-Proof: ") or len(lines[1]) > 4096:
+        raise EvidenceError("review proof required, include the two lines from review-proof.py")
+    raw = lines[1].removeprefix("Review-Proof: ")
+    try:
+        record = json.loads(raw)
+        if proof_json(record) != raw:
+            raise ValueError
+    except (ValueError, RecursionError) as exc:
+        raise EvidenceError("review proof must contain canonical JSON") from exc
+
+    def fields_match(value: object, names: set[str]) -> bool:
+        return isinstance(value, dict) and set(value) == names
+
+    def valid_hash(value: object) -> bool:
+        return (
+            isinstance(value, str)
+            and bool(DIGEST_RE.fullmatch(value))
+            and value != proof_digest(b"")
+        )
+
+    if (
+        not fields_match(record, {"version", "base", "head", "regression", "preview"})
+        or type(record["version"]) is not int or record["version"] != 1
+        or record["base"] != base or record["head"] != head or base == head
+    ):
+        raise EvidenceError("review proof must match the exact review base and head")
+    regression, probe = record["regression"], record["preview"]
+    if regression is None and (kind == "defect" or probe is None):
+        raise EvidenceError("missing regression proof")
+    if regression is not None:
+        if not fields_match(regression, {"test", "before", "after"}):
+            raise EvidenceError("malformed regression proof")
+        content = proof_digest(regression_blob(repo, head, regression["test"]))
+        for side, status in (("before", 1), ("after", 0)):
+            run = regression[side]
+            if (
+                not fields_match(run, {"exit", "testSha256", "argvSha256", "outputSha256"})
+                or type(run["exit"]) is not int or run["exit"] != status
+                or run["testSha256"] != content
+                or not valid_hash(run["argvSha256"])
+                or not valid_hash(run["outputSha256"])
+            ):
+                raise EvidenceError("regression proof requires failure then success with the HEAD test")
+        if regression["before"]["argvSha256"] != regression["after"]["argvSha256"]:
+            raise EvidenceError("regression proof must repeat the same command")
+        if regression["before"]["outputSha256"] == regression["after"]["outputSha256"]:
+            raise EvidenceError("regression proof needs distinct failure and success output")
+    if probe is not None or preview is not None:
+        if (
+            not fields_match(probe, {"check", "argvSha256", "outputSha256", "exit"})
+            or type(probe["exit"]) is not int or probe["exit"] != 0
+            or not isinstance(probe["check"], str) or not PROOF_ID.fullmatch(probe["check"])
+            or (preview is not None and preview != probe["check"])
+            or not valid_hash(probe["argvSha256"])
+            or not valid_hash(probe["outputSha256"])
+        ):
+            raise EvidenceError("preview proof requires the matching successful check")
+    if lines != proof_lines(record).splitlines():
+        raise EvidenceError("review proof summary does not match the evidence")
+
+
 def bind_request(
     body: str,
     base: str,
@@ -482,6 +610,7 @@ def validate(
     request_files = required_files_evidence(request_body, "review-request")
     if (binding["base"], binding["head"], binding["package"]) != (base, head, package):
         raise EvidenceError("review request is not bound to the exact current base/head/package")
+    validate_proof(task, request_body, Path(repo), base, head)
     receipt_deliveries: set[str] = set()
     receipt_hashes: set[str] = set()
 
@@ -740,6 +869,9 @@ def main() -> int:
     request.add_argument("package")
     request.add_argument("output", type=Path)
     request.add_argument("--review-gates", default="")
+    request.add_argument("--repo", type=Path)
+    request.add_argument("--snapshot", type=Path)
+    request.add_argument("--task")
     approval = commands.add_parser("bind-approval")
     approval.add_argument("body", type=Path)
     approval.add_argument("snapshot", type=Path)
@@ -782,10 +914,23 @@ def main() -> int:
                 for gate in args.review_gates.split(",")
                 if gate.strip()
             )
+            body = safe_read(args.body, 65536)
+            if any(value is not None for value in (args.repo, args.snapshot, args.task)):
+                if not (args.repo and args.snapshot and args.task):
+                    raise EvidenceError("broker proof validation needs repo, snapshot and task")
+                snapshot = json.loads(safe_read(args.snapshot))
+                matches = [
+                    t for t in snapshot["tasks"] if str(t.get("taskId")) == args.task
+                ]
+                if len(matches) != 1:
+                    raise EvidenceError("broker proof validation needs one exact task")
+                if not COMMIT_RE.fullmatch(args.head) or not COMMIT_RE.fullmatch(args.base):
+                    raise EvidenceError("broker proof validation needs exact commits")
+                validate_proof(matches[0], body, args.repo, args.base, args.head)
             atomic_write(
                 args.output,
                 bind_request(
-                    safe_read(args.body, 65536),
+                    body,
                     args.base,
                     args.head,
                     args.package,

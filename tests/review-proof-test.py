@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Exercise the collector and the same bind command used by the publication broker."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BIN = Path(__file__).resolve().parents[1] / "bin"
+sys.path.insert(0, str(BIN))
+from review_evidence import proof_lines  # noqa: E402
+
+
+class ReviewProofTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.repo = self.root / "project"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "Test")
+        (self.repo / "notify.py").write_text("messages = 2\n")
+        self.base = self.commit()
+        (self.repo / "notify.py").write_text("messages = 1\n")
+        (self.repo / "test_notify.py").write_text(
+            "import os, notify\n"
+            "assert 'PROOF_PRIVATE' not in os.environ\n"
+            "assert not os.path.exists('untracked')\n"
+            "print('private trace')\n"
+            "assert notify.messages == 1, 'delivered twice'\n"
+            "print('one message')\n"
+        )
+        self.head = self.commit()
+        (self.repo / "notify.py").write_text("raise Exception('dirty worktree')\n")
+        (self.repo / "untracked").touch()
+        self.test_args = [
+            "--test",
+            "test_notify.py",
+            "--failure-text",
+            "delivered twice",
+            "--success-text",
+            "one message",
+            "--",
+            sys.executable,
+            "-B",
+            "test_notify.py",
+        ]
+        self.preview = [
+            "--preview-check",
+            "inbox",
+            "--preview-argv",
+            json.dumps(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os; print(os.environ['REVIEW_PROOF_HEAD'])",
+                ]
+            ),
+        ]
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "test snapshot")
+        return self.git("rev-parse", "HEAD")
+
+    def invoke(self, name, *args):
+        result = subprocess.run(
+            [sys.executable, "-B", BIN / name, *args],
+            cwd=self.repo,
+            env={**os.environ, "PROOF_PRIVATE": "private-value"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        for forbidden in ("private trace", "private-value", "Traceback"):
+            self.assertNotIn(forbidden, result.stderr + result.stdout)
+        return result
+
+    def collect(self, *args):
+        return self.invoke(
+            "review-proof.py", "--base", self.base, "--head", self.head, *args
+        )
+
+    def bind(self, proof, description="work-kind: defect"):
+        request = self.root / "body"
+        output = self.root / "bound"
+        snapshot = self.root / "snapshot"
+        output.unlink(missing_ok=True)
+        request.write_text(
+            "[review-request]\nFiles: notify.py, test_notify.py\n"
+            + proof
+            + "\n- backend\n"
+        )
+        snapshot.write_text(
+            json.dumps({"tasks": [{"taskId": "fix", "description": description}]})
+        )
+        result = self.invoke(
+            "review_evidence.py",
+            "bind-request",
+            request,
+            self.base,
+            self.head,
+            "sha256:" + "a" * 64,
+            output,
+            "--repo",
+            self.repo,
+            "--snapshot",
+            snapshot,
+            "--task",
+            "fix",
+        )
+        if result.returncode:
+            self.assertFalse(output.exists())
+            self.assertIn("proof", result.stderr)
+        else:
+            self.assertIn(proof, output.read_text())
+        return result.returncode
+
+    def test_exact_failure_success_and_preview(self):
+        captured = self.collect(*self.preview, *self.test_args)
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        self.assertIn(
+            "failed at base and passed at head, preview inbox passed", captured.stdout
+        )
+        self.assertEqual(
+            self.bind(captured.stdout, "work-kind: defect\npreview-check: inbox"), 0
+        )
+        self.assertNotEqual(self.bind(captured.stdout, "preview-check: other"), 0)
+        self.assertNotEqual(self.bind(captured.stdout.replace("failed", "passed")), 0)
+        self.assertNotEqual(self.bind(captured.stdout * 2), 0)
+        raw = captured.stdout.split("Review-Proof: ")[1]
+        for field, update in (
+            (["base"], self.head),
+            (["head"], self.base),
+            (["regression", "before", "exit"], 0),
+            (["regression", "after", "exit"], 1),
+            (["regression", "before", "argvSha256"], "sha256:" + "1" * 64),
+            (["regression", "after", "testSha256"], "sha256:" + "1" * 64),
+            (["regression", "test"], "../notify.py"),
+            (["preview", "exit"], False),
+            (["preview", "outputSha256"], "no"),
+            (["preview", "outputSha256"], "sha256:" + hashlib.sha256(b"").hexdigest()),
+            (
+                ["regression", "after", "outputSha256"],
+                json.loads(raw)["regression"]["before"]["outputSha256"],
+            ),
+        ):
+            with self.subTest(field=field):
+                record = json.loads(raw)
+                target = record
+                for part in field[:-1]:
+                    target = target[part]
+                target[field[-1]] = update
+                self.assertNotEqual(self.bind(proof_lines(record)), 0)
+        self.assertIn("dirty worktree", (self.repo / "notify.py").read_text())
+
+    def test_missing_case_metadata_and_optional_preview(self):
+        self.assertEqual(self.bind("", "work-kind: change"), 0)
+        for description in (
+            "work-kind: defect",
+            "title\r\u00a0work-kind:\u00a0defect",
+            "preview-check: inbox",
+            "work-kind: change\nwork-kind: defect",
+        ):
+            self.assertNotEqual(self.bind("", description), 0)
+        preview = self.collect(*self.preview)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertEqual(self.bind(preview.stdout, "preview-check: inbox"), 0)
+        self.assertNotEqual(self.bind(preview.stdout), 0)
+        case = self.collect(*self.test_args)
+        self.assertEqual(case.returncode, 0, case.stderr)
+        self.assertEqual(self.bind(case.stdout), 0)
+        self.assertNotEqual(self.bind(case.stdout, "preview-check: inbox"), 0)
+
+    def test_artifacts_match_receipts_and_never_overwrite(self):
+        destination = self.root / "private"
+        args = ["--evidence-dir", destination, *self.preview, *self.test_args]
+        result = self.collect(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout.split("Review-Proof: ")[1])
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o700)
+        for name, report in (
+            ("before.log", receipt["regression"]["before"]),
+            ("after.log", receipt["regression"]["after"]),
+            ("preview.log", receipt["preview"]),
+        ):
+            path = destination / name
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(
+                report["outputSha256"],
+                "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+            )
+        self.assertEqual((destination / "preview.log").read_text().strip(), self.head)
+        self.assertNotEqual(self.collect(*args).returncode, 0)
+        self.assertNotEqual(
+            self.collect(
+                "--evidence-dir", self.repo / "private", *self.preview
+            ).returncode,
+            0,
+        )
+        self.assertFalse((self.repo / "private").exists())
+
+    def test_reject_false_signals_and_failed_preview(self):
+        for command in (
+            [*self.test_args[:-1], "notify.py"],
+            [
+                *self.test_args[:7],
+                sys.executable,
+                "-c",
+                "print('one message')",
+                "test_notify.py",
+            ],
+            [
+                *self.test_args[:7],
+                sys.executable,
+                "-c",
+                "raise Exception('broken setup')",
+                "test_notify.py",
+            ],
+            [
+                *self.test_args[:7],
+                sys.executable,
+                "-c",
+                "print('delivered twice'); exit(1)",
+                "test_notify.py",
+            ],
+            [*self.test_args[:5], "wrong successful text", *self.test_args[6:]],
+            [*self.preview[:-1], '["/usr/bin/false"]'],
+            [*self.preview[:-1], '["/usr/bin/true"]'],
+            [*self.preview[:-1], '["relative/path"]'],
+            [
+                "--timeout",
+                "1",
+                *self.preview[:-1],
+                json.dumps([sys.executable, "-c", "import time; time.sleep(20)"]),
+            ],
+        ):
+            with self.subTest(command=command):
+                result = self.collect(*command)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+
+    def test_symlink_in_snapshot_cannot_redirect_overlay(self):
+        (self.repo / "link").symlink_to(self.root)
+        self.head = self.commit()
+        result = self.collect(*self.test_args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse(result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
