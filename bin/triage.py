@@ -25,7 +25,9 @@ def main():
             isinstance(task, dict)
             and isinstance(task.get("taskId"), str)
             and task["taskId"].strip()
-            and isinstance(task.get("description", ""), str)
+            and (
+                task.get("description") is None or isinstance(task["description"], str)
+            )
             for task in tasks
         ):
             raise ValueError

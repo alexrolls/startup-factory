@@ -302,7 +302,8 @@ def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
         identity = str(task.get("taskId") or "")
         facts = {}
         invalid = False
-        for line in str(task.get("description") or "").splitlines():
+        lines = str(task.get("description") or "").splitlines()
+        for line in lines:
             field = re.match(r"^\s*triage(?:-([\w-]+))?\s*:(.*)$", line, re.I)
             if not field:
                 continue
@@ -319,8 +320,10 @@ def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
         match_key = facts.get("key")
         duplicate = facts.get("duplicate-of")
         fixed = facts.get("fixed-in")
-        defect = bool(re.search(r"^\s*work-kind\s*:\s*defect\s*$",
-                                str(task.get("description") or ""), re.I | re.M))
+        defect = any(
+            match.group(1).lower() == "work-kind" and match.group(2).strip().lower() == "defect"
+            for line in lines if (match := METADATA_RE.match(line))
+        )
         if (
             invalid or repro not in {"", "reproduced", "failed", "pending", "passes"}
             or (match_key and not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,95}", match_key))

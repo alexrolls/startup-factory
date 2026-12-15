@@ -105,6 +105,14 @@ class Triage(unittest.TestCase):
         )
         self.assertNotIn(b"Private text", raw)
 
+    def test_nullable_and_non_lf_tracker_descriptions(self):
+        items = [task("old", None), task("defect", "details\rwork-kind: defect")]
+        self.assertIn("claim-task\tbackend\told", self.run_plan(items).stdout)
+        raw = subprocess.check_output([sys.executable, BIN / "triage.py", self.path])
+        data = json.loads(raw)["tasks"]
+        self.assertEqual(data["old"]["decision"], "ready")
+        self.assertEqual(data["defect"]["decision"], "needs-clarification")
+
     def test_authoritative_claim_and_restart(self):
         item = task("A", "triage-question: Missing scope", "Active")
         item["assignee"] = "backend"
@@ -261,6 +269,14 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(content.count("[outcome-regression]"), 1)
         self.assertEqual(content.count("## 2 Investigate"), 1)
         self.assertIn("work-kind: research", content)
+        subprocess.run(
+            [BIN / "tracker-ops.sh", "claim", str(self.feature) + "#2", "backend"],
+            cwd=self.repo,
+            env=self.env,
+            check=True,
+            capture_output=True,
+        )
+        self.assertIn("**Assignee:** backend", self.feature.read_text())
 
     def test_no_action_before_due_missing_stale_or_dry(self):
         self.check()

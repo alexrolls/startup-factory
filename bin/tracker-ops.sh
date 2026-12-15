@@ -3040,6 +3040,7 @@ def op_outcome_followup(args):
     next_id = max(int(n) for n in numbers) + 1
     section = (
         f"## {next_id} Investigate recurring outcome from [task] {number} {tool_value(initial_status())}\n\n"
+        "**Assignee:** —\n\n"
         f"work-kind: research\n{marker}\n"
         "Reproduce the recurrence and propose a fix with a regression test.\n"
     )
