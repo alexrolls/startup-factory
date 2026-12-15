@@ -537,8 +537,10 @@ EOF
        || [ -n "$(find "$(team_path "$dir" integrations)" -mindepth 1 -maxdepth 1 -type f -name '*.json' -print -quit 2>/dev/null || true)" ]; then
       broker_work=yes
     fi
-    "$SKILL_DIR/bin/finalize-integrations.sh" "$team" "$fid"
-    "$SKILL_DIR/bin/process-outbox.sh" "$team" "$fid"
+    # The watch loop suppresses errexit. A pending host proof must pause
+    # recovery until the broker can publish the original worker's request.
+    "$SKILL_DIR/bin/finalize-integrations.sh" "$team" "$fid" || return $?
+    "$SKILL_DIR/bin/process-outbox.sh" "$team" "$fid" || return $?
     # Re-read after the brokers to close the observation race their writes
     # create. When they had nothing queued they wrote nothing, so the token
     # rules as it does at the top of the pass and an idle cycle stays cheap --

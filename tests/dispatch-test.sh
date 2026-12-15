@@ -425,6 +425,24 @@ if [ "$(cat "$CACHE_WORKSPACE/dispatch.export-at")" != "0" ]; then
 else
   echo "FAIL: reuse was not bounded by EXPORT_MAX_REUSE_SECONDS"; FAILURES=$((FAILURES+1))
 fi
+# Host evidence may arrive after the producer exits. A pending broker must
+# stop the watched pass before its planner can recover the same assignment.
+outbox_script=.claude/skills/pm/bin/process-outbox.sh
+mv "$outbox_script" "$outbox_script.original"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "awaiting host proof" >&2' 'exit 75' > "$outbox_script"
+chmod +x "$outbox_script"
+printf 'pending\n' > "$CACHE_WORKSPACE/dispatch.last-pass"
+watch_log="$TMP/pending-watch.log"
+TEAM_RUNNER=background "$DISPATCH" "$CACHE_TEAM" "$CACHE_FID" --watch >"$watch_log" 2>&1 &
+watch_pid=$!
+for _ in $(seq 1 150); do grep -q 'pass failed' "$watch_log" && break; sleep 0.2; done
+pkill -P "$watch_pid" 2>/dev/null || true
+kill "$watch_pid" 2>/dev/null || true
+wait "$watch_pid" 2>/dev/null || true
+mv "$outbox_script.original" "$outbox_script"
+check "watch attempted host proof publication" grep -q 'awaiting host proof' "$watch_log"
+check "pending host proof retries on the next interval" grep -q 'pass failed' "$watch_log"
+check "pending host proof defers planning" grep -qx pending "$CACHE_WORKSPACE/dispatch.last-pass"
 # A failed export must not leave a token vouching for the old snapshot. The
 # watch loop runs each pass under `||`, where set -e does not apply, so this is
 # exercised there: an unmatched progress marker fails the export while the
