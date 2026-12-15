@@ -565,9 +565,26 @@ print(json.dumps(dict(id=p["id"],decision="clarify",actions=["ask-owner"],eviden
             path.write_bytes(capture.encode(suite))
             packets = self.invoke("--suite", path, "--emit-packets")
             self.assertEqual(packets.returncode, 0, packets.stderr)
-            self.assertEqual(
-                json.loads(packets.stdout), capture.prepare(suite, self.vocab)
-            )
+            private = capture.prepare(suite, self.vocab)
+            ids = private.pop("caseIds")
+            self.assertEqual(json.loads(packets.stdout), private)
+            self.assertNotIn(ids[0].encode(), packets.stdout)
+            key = Path(work) / "key.json"
+            args = ("--suite", path, "--emit-packets", "--key-out", key)
+            saved = self.invoke(*args)
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            self.assertEqual(saved.stdout, packets.stdout)
+            mapping = ev.load_json(key)
+            self.assertEqual(mapping["caseIds"], ids)
+            self.assertEqual(mapping["packetsSha256"], private["packetsSha256"])
+            self.assertEqual(mapping["suiteSha256"], private["suiteSha256"])
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+            for dest in (key, path):
+                result = self.invoke(*args[:-1], dest)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(result.stdout)
+            self.assertEqual(ev.load_json(key), mapping)
+            self.assertEqual(ev.load_json(path), suite)
             adapter = """
 import json, os, sys
 p = json.load(sys.stdin)

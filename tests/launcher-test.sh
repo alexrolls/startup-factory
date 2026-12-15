@@ -681,6 +681,14 @@ work-kind: defect
 ## 2 Unclear [Planned]
 
 triage-question: Private question
+
+## 9 Prior report [Ready to deploy]
+
+triage-key: retries
+
+## 10 Possible recurrence [Planned]
+
+triage-key: retries
 EOF
 for operation in team gate-team start relaunch; do
   case "$operation" in

@@ -595,7 +595,7 @@ def main() -> None:
                 )
 
     # Select actions only. Preserve the complete dependency and release snapshot.
-    intake = triage_tasks(all_tasks)
+    intake = triage_tasks(all_tasks, board)
     for task in tasks:
         result = intake[str(task["taskId"])]
         if (task.get("status") in {queued_status, working_status}
@@ -960,8 +960,13 @@ def main() -> None:
         if task.get("status") in {working_status, review_status}
         and not task_is_held(str(task["taskId"]))
     ]
-    held = set().union(*(resources(task) for task in unintegrated)) if unintegrated else set()
-    held_unsafe = any(not implementation_parallel_safe(task) for task in unintegrated)
+    try:
+        held = set().union(*(resources(task) for task in unintegrated))
+        held_unsafe = any(not implementation_parallel_safe(task) for task in unintegrated)
+    except ValueError:
+        # A deferred attempt may still own resources. If its reservation
+        # cannot be parsed, keep it exclusive while processing other gates.
+        held, held_unsafe = set(), True
     if args.execution == "sequential":
         slots = 0 if unintegrated else 1
     else:

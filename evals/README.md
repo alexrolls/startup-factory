@@ -75,15 +75,18 @@ the role briefs and [vocabulary](vocabulary.json) without launching a model.
 ```sh
 umask 077
 work=$(mktemp -d)
-python3 bin/run_agent_evals.py --emit-packets > "$work/packets.json"
+python3 bin/run_agent_evals.py --emit-packets --key-out "$work/key.json" > "$work/packets.json"
 ```
 
 Give a candidate only the individual objects under `packets`. Use a fresh
 context per case when measuring model quality. Keep the wrapper, suite and
 recorded answers away from the candidate. A v2 packet has an opaque ID so
-a descriptive private case ID cannot reveal the intended decision. For
-manual collection, verify the returned ID against the packet and substitute
-the matching original `caseIds` entry by array position. Keep the wrapper's
+a descriptive private case ID cannot reveal the intended decision. Version 2
+exports no longer include `caseIds`. For manual collection, `--key-out` saves
+the mapping to a new mode-0600 file. Keep it private. Check that the suite
+and packet digests agree in both files. Verify the returned ID against the
+packet and substitute the original `caseIds` entry at the same position in
+the key. Omit `--key-out` for version 1. Keep the wrapper's
 `schemaVersion`, `suiteSha256` and `packetsSha256`. Add a `candidate` name
 and the complete `decisions` array. The automatic runner handles this mapping.
 

@@ -94,6 +94,26 @@ def invoke(command: list[str], packet: dict, timeout: int, env: dict) -> dict:
     return decision
 
 
+def save_key(destination: Path, prepared: dict) -> None:
+    """Keep descriptive case IDs separate from the candidate's blind inputs."""
+    if "caseIds" not in prepared:
+        raise EvalError("--key-out requires a version 2 suite")
+    key = {
+        k: prepared[k]
+        for k in ("schemaVersion", "caseIds", "suiteSha256", "packetsSha256")
+    }
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent) as temp:
+            temp.write(encode(key) + b"\n")
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.link(temp.name, destination)
+    except OSError:
+        raise EvalError(
+            "--key-out needs a new file in a writable private directory"
+        ) from None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, default=ROOT / "evals/agents.json")
@@ -105,6 +125,11 @@ def main() -> int:
         "--emit-packets",
         action="store_true",
         help="print blind inputs without running code",
+    )
+    parser.add_argument(
+        "--key-out",
+        type=Path,
+        help="save the operator's version 2 case ID mapping separately with --emit-packets",
     )
     parser.add_argument(
         "--timeout", type=int, default=90, help="seconds per case (1-600)"
@@ -126,6 +151,8 @@ def main() -> int:
     if args.emit_packets:
         if command or args.candidate is not None or args.pass_env:
             parser.error("--emit-packets cannot run an adapter")
+    elif args.key_out is not None:
+        parser.error("--key-out requires --emit-packets")
     elif not command or not Path(command[0]).is_absolute() or args.candidate is None:
         parser.error(
             "provide --candidate NAME -- /absolute/adapter [args...] or --emit-packets"
@@ -133,6 +160,9 @@ def main() -> int:
     try:
         prepared = prepare(load_json(args.suite), load_json(args.vocabulary))
         if args.emit_packets:
+            if args.key_out is not None:
+                save_key(args.key_out, prepared)
+            prepared.pop("caseIds", None)
             sys.stdout.buffer.write(encode(prepared) + b"\n")
             return 0
         validate_candidate(args.candidate)

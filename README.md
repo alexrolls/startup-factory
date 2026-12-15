@@ -360,11 +360,13 @@ flowchart LR
 Every stage has an owner, an allowed set of actions, and a visible handoff. The complete lifecycle is documented in [`reference/lifecycle.md`](reference/lifecycle.md), and the multi-agent protocol lives in [`reference/orchestration.md`](reference/orchestration.md).
 
 For example, a retry sends a second invoice notification. [Triage](reference/delivery-loop.md)
-groups matching reports and defers a defect until someone can reproduce it.
+groups matching reports without displacing work already in progress or review.
+It defers a defect until someone can reproduce it.
 The builder [runs the same regression test](reference/review-proof.md) before
 and after the fix. Reviewers see both revisions and the preview result. After
 release, the supervisor checks the measured duplicate rate against the goal
-and reopens the feature if it returns to baseline.
+and reopens the feature if it returns to baseline. Set `allowPreviousWindow`
+on the goal before release to recover one missed reporting interval.
 
 ## Agent evaluations
 
@@ -373,6 +375,8 @@ backend engineer share private data only with the authorized recipient?
 The [evaluation suite](evals/README.md) covers 41 decisions across all
 30 role briefs. Version 2 checks every proposed action and evidence label.
 It also verifies the inputs used for a trial against the installed briefs.
+For manual trials, `--emit-packets` keeps descriptive case IDs out of the
+version 2 export. Use `--key-out` to save the private mapping separately.
 
 Replay the example from this checkout with Python 3.10 or later.
 
@@ -763,7 +767,7 @@ Read the full contracts before enabling unattended or production operation:
 
 | Capability | How to use it |
 | --- | --- |
-| [Agent evaluations](evals/README.md) | The [original version 1 suite](evals/examples/v1/agents.json) introduced 37 scenarios across 30 roles and blind candidate inputs. |
+| [Agent evaluations](evals/README.md) | Run 41 decision scenarios across 30 roles, or replay [version 1](evals/examples/v1/agents.json) for historical comparisons. |
 | [Intake triage](reference/delivery-loop.md#triage-before-launch) | Run `python3 bin/triage.py tasks.json` on a feature export to explain which tasks can proceed. |
 | [Regression and preview evidence](reference/review-proof.md) | Collect failure and success evidence against exact commits, plus a named preview check when requested. |
 | [Task services](reference/task-services.md) | Give an isolated job a named private operation while its host retains the credential. Requires a compatible relay. |
