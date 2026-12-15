@@ -368,18 +368,24 @@ and reopens the feature if it returns to baseline.
 
 ## Agent evaluations
 
-Would the Team Lead catch an approval from the wrong attempt? Would the
-Integrator proceed when every check is current? The [agent evaluation
-suite](evals/README.md) exercises 37 decisions across all 30 role briefs.
-Replay one recorded trial locally with Python 3.10 or later.
+Would the Team Lead catch an approval from the wrong attempt? Would a
+backend engineer share private data only with the authorized recipient?
+The [evaluation suite](evals/README.md) covers 41 decisions across all
+30 role briefs. Version 2 checks every proposed action and evidence label.
+It also verifies the inputs used for a trial against the installed briefs.
+
+Replay the example from this checkout with Python 3.10 or later.
 
 ```sh
 python3 bin/agent_evals.py grade --suite evals/agents.json --run evals/examples/role-trial.json
 ```
 
-The [runner](bin/run_agent_evals.py) also prepares blind inputs for a new
-trial with your chosen model. Scores assess the decisions an agent reports.
-They have no authority over tracker updates, approvals, or releases.
+Expect **40/41 and exit 1**. The full-stack engineer skipped owner
+consultation. This is a retrospective rescore of the same answers that
+originally scored 38/41. [Review the archived trials](evals/README.md#recorded-trials)
+or [run a new candidate](evals/README.md#run-a-new-trial). The grader
+evaluates proposed decisions. It cannot authorize tracker changes,
+approvals or releases.
 
 ## First Factory Pro
 
@@ -757,7 +763,7 @@ Read the full contracts before enabling unattended or production operation:
 
 | Capability | How to use it |
 | --- | --- |
-| [Agent evaluations](evals/README.md) | Replay 37 scenarios across 30 roles, or run a candidate against blind inputs. |
+| [Agent evaluations](evals/README.md) | The [original version 1 suite](evals/examples/v1/agents.json) introduced 37 scenarios across 30 roles and blind candidate inputs. |
 | [Intake triage](reference/delivery-loop.md#triage-before-launch) | Run `python3 bin/triage.py tasks.json` on a feature export to explain which tasks can proceed. |
 | [Regression and preview evidence](reference/review-proof.md) | Collect failure and success evidence against exact commits, plus a named preview check when requested. |
 | [Task services](reference/task-services.md) | Give an isolated job a named private operation while its host retains the credential. Requires a compatible relay. |
