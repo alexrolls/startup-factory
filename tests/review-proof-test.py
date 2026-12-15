@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
@@ -92,7 +93,7 @@ class ReviewProofTest(unittest.TestCase):
             "review-proof.py", "--base", self.base, "--head", self.head, *args
         )
 
-    def bind(self, proof, description="work-kind: defect"):
+    def bind(self, proof, description="work-kind: defect", *, delivery=None):
         request = self.root / "body"
         output = self.root / "bound"
         snapshot = self.root / "snapshot"
@@ -119,13 +120,94 @@ class ReviewProofTest(unittest.TestCase):
             snapshot,
             "--task",
             "fix",
+            *(["--delivery", delivery] if delivery is not None else []),
         )
+        self.diagnostic = result.stderr
         if result.returncode:
             self.assertFalse(output.exists())
             self.assertIn("proof", result.stderr)
         else:
             self.assertIn(proof, output.read_text())
         return result.returncode
+
+    def test_host_proof_waits_for_exact_delivery_and_commit(self):
+        source = "Review-Proof-Source: host"
+        delivery = "delivery-" + "7" * 32
+        root = self.root / "lifecycle"
+        root.mkdir(mode=0o700)
+        proofs = root / "review-proofs"
+        slot = proofs / (delivery + ".md")
+        proof = self.collect(*self.test_args).stdout
+        with patch.dict(
+            os.environ, {"STARTUP_FACTORY_LIFECYCLE_STATE_ROOT": str(root)}
+        ):
+            self.assertEqual(self.bind(source, delivery=delivery), 75)
+            self.assertIn(
+                f"delivery={delivery} base={self.base} head={self.head}",
+                self.diagnostic,
+            )
+            proofs.mkdir(mode=0o700)
+            self.assertEqual(self.bind(source, delivery=delivery), 75)
+            for invalid in ("../escape", "", "delivery-" + "a" * 33):
+                self.assertEqual(self.bind(source, delivery=invalid), 1)
+            self.assertEqual(self.bind(source), 1)
+            for malformed in (
+                source + "\n" + source,
+                source + "\n" + proof,
+                source.upper(),
+                source + " ",
+                "Review-Proof-Source: other",
+            ):
+                self.assertEqual(self.bind(malformed, delivery=delivery), 1)
+            slot.write_text(proof)
+            slot.chmod(0o600)
+            self.assertEqual(self.bind(source, delivery="delivery-" + "6" * 32), 75)
+            self.assertEqual(self.bind(source, delivery=delivery), 0)
+            bound = (self.root / "bound").read_text()
+            self.assertIn(source + "\n" + proof, bound)
+            self.assertIn("Review-Package-SHA256: sha256:", bound)
+            self.assertNotIn(proof, (self.root / "body").read_text())
+            for malformed in (
+                "",
+                proof + "another line\n",
+                proof + "\n",
+                proof.replace(self.head, self.base),
+                proof.replace("failed", "passed"),
+                "x" * 8193,
+            ):
+                slot.write_text(malformed)
+                self.assertEqual(self.bind(source, delivery=delivery), 1)
+
+    def test_host_proof_refuses_unsafe_storage(self):
+        source = "Review-Proof-Source: host"
+        delivery = "delivery-" + "a" * 32
+        root = self.root / "lifecycle"
+        root.mkdir(mode=0o700)
+        proofs = root / "review-proofs"
+        proofs.mkdir(mode=0o700)
+        slot = proofs / (delivery + ".md")
+        raw = self.root / "raw"
+        raw.write_text(self.collect(*self.test_args).stdout)
+        raw.chmod(0o400)
+        with patch.dict(
+            os.environ, {"STARTUP_FACTORY_LIFECYCLE_STATE_ROOT": str(root)}
+        ):
+            slot.symlink_to(raw)
+            self.assertEqual(self.bind(source, delivery=delivery), 1)
+            slot.unlink()
+            os.link(raw, slot)
+            self.assertEqual(self.bind(source, delivery=delivery), 1)
+            raw.unlink()
+            self.assertEqual(self.bind(source, delivery=delivery), 0)
+            slot.chmod(0o644)
+            self.assertEqual(self.bind(source, delivery=delivery), 1)
+            slot.chmod(0o400)
+            proofs.chmod(0o755)
+            self.assertEqual(self.bind(source, delivery=delivery), 1)
+            proofs.chmod(0o700)
+            proofs.rename(root / "relocated")
+            proofs.symlink_to(root / "relocated")
+            self.assertEqual(self.bind(source, delivery=delivery), 1)
 
     def test_exact_failure_success_and_preview(self):
         captured = self.collect(*self.preview, *self.test_args)

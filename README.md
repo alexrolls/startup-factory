@@ -763,10 +763,12 @@ Read the full contracts before enabling unattended or production operation:
 | [Task services](reference/task-services.md) | Give an isolated job a named private operation while its host retains the credential. Requires a compatible relay. |
 | [Outcome checks](reference/delivery-loop.md#schedule-post-release-measurements) | Define a baseline, target and window in protected automation settings. Supply observations from your monitor. |
 
-**Upgrade note.** For existing `work-kind: defect` tasks, record
-`triage-reproduction: reproduced` after confirming the problem. Refresh
-in-flight defect reviews with the collector's proof. Automation, release
-and external services remain opt-in.
+**Before upgrading**, finish any already-integrated defects or preview
+changes awaiting release with the previous pinned version. Keep those
+approvals and receipts intact. For open defects, confirm the problem and
+record `triage-reproduction: reproduced`. Refresh in-flight reviews with
+the collector's proof. One-pass Docker jobs can ask the host to attach
+proof after import. Automation, release and external services remain opt-in.
 
 ## What's new in 0.5.5
 

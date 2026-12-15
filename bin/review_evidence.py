@@ -304,6 +304,99 @@ def proof_lines(record: dict) -> str:
     return f"Proof-Summary: {summary}\nReview-Proof: {proof_json(record)}"
 
 
+class HostProofPending(EvidenceError):
+    """The host has not supplied evidence for this delivery yet."""
+
+
+HOST_SOURCE = "Review-Proof-Source: host"
+PROOF_FIELD = re.compile(r"(?i)^\s*(review-proof|proof-summary)\s*:")
+
+
+def read_host_proof(delivery: str) -> str:
+    """Read only the broker-selected delivery below its validated lifecycle root."""
+    if not DELIVERY_ID_RE.fullmatch(delivery):
+        raise EvidenceError("invalid host proof delivery")
+    root = Path(os.environ.get("STARTUP_FACTORY_LIFECYCLE_STATE_ROOT", ""))
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    owners = {0, os.geteuid()}
+
+    def private(fd: int) -> None:
+        info = os.fstat(fd)
+        if info.st_uid not in owners or stat.S_IMODE(info.st_mode) != 0o700:
+            raise EvidenceError("host proof directories require private ownership and mode 0700")
+
+    def fingerprint(info: os.stat_result) -> tuple:
+        return (
+            info.st_dev, info.st_ino, info.st_size, info.st_uid, info.st_mode,
+            info.st_nlink, info.st_mtime_ns, info.st_ctime_ns,
+        )
+
+    try:
+        if not root.is_absolute() or root.resolve(strict=True) != root:
+            raise EvidenceError("host proof needs a canonical lifecycle root")
+        root_fd = os.open(root, flags)
+        try:
+            private(root_fd)
+            try:
+                directory = os.open("review-proofs", flags, dir_fd=root_fd)
+            except FileNotFoundError as exc:
+                raise HostProofPending from exc
+        finally:
+            os.close(root_fd)
+        try:
+            private(directory)
+            name = delivery + ".md"
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            except FileNotFoundError as exc:
+                raise HostProofPending from exc
+            with os.fdopen(fd, "rb") as stream:
+                before = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(before.st_mode) or before.st_uid not in owners
+                    or stat.S_IMODE(before.st_mode) not in {0o400, 0o600}
+                    or before.st_nlink != 1 or not 0 < before.st_size <= 8192
+                ):
+                    raise EvidenceError("unsafe host proof file")
+                raw = stream.read(8193)
+                current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if (
+                    len(raw) != before.st_size
+                    or fingerprint(before) != fingerprint(os.fstat(fd))
+                    or fingerprint(before) != fingerprint(current)
+                    or not os.path.samestat(os.fstat(directory), (root / "review-proofs").lstat())
+                ):
+                    raise EvidenceError("host proof changed during collection")
+        finally:
+            os.close(directory)
+        text = raw.decode("utf-8").removesuffix("\n")
+    except (OSError, UnicodeError) as exc:
+        raise EvidenceError("host proof is unreadable or unsafe") from exc
+    lines = text.splitlines()
+    if (
+        len(lines) != 2 or text != "\n".join(lines)
+        or not lines[0].startswith("Proof-Summary: ")
+        or not lines[1].startswith("Review-Proof: ")
+    ):
+        raise EvidenceError("host proof must contain exactly the two collector lines")
+    return text
+
+
+def attach_host_proof(body: str, delivery: str | None) -> str:
+    lines = normalize(body).splitlines()
+    sources = [i for i, line in enumerate(lines) if re.match(r"(?i)^\s*review-proof-source\s*:", line)]
+    if not sources:
+        return body
+    if (
+        marker(body) != "review-request" or not delivery
+        or len(sources) != 1 or lines[sources[0]] != HOST_SOURCE
+        or any(PROOF_FIELD.match(line) for line in lines)
+    ):
+        raise EvidenceError("host proof requires one exact source field and no inline proof")
+    lines.insert(sources[0] + 1, read_host_proof(delivery))
+    return "\n".join(lines)
+
+
 def validate_proof(task: dict, body: str, repo: Path, base: str, head: str) -> None:
     """Verify producer evidence before publication and again at integration."""
     # Inspect the declarations independently. The high-risk metadata fallback
@@ -328,7 +421,7 @@ def validate_proof(task: dict, body: str, repo: Path, base: str, head: str) -> N
         raise EvidenceError("review proof requirements are ambiguous or invalid")
     lines = [
         line for line in normalize(body).splitlines()
-        if re.match(r"(?i)^\s*(review-proof|proof-summary)\s*:", line)
+        if PROOF_FIELD.match(line)
     ]
     if not lines and kind != "defect" and preview is None:
         return
@@ -872,6 +965,7 @@ def main() -> int:
     request.add_argument("--repo", type=Path)
     request.add_argument("--snapshot", type=Path)
     request.add_argument("--task")
+    request.add_argument("--delivery")
     approval = commands.add_parser("bind-approval")
     approval.add_argument("body", type=Path)
     approval.add_argument("snapshot", type=Path)
@@ -915,7 +1009,7 @@ def main() -> int:
                 if gate.strip()
             )
             body = safe_read(args.body, 65536)
-            if any(value is not None for value in (args.repo, args.snapshot, args.task)):
+            if any(value is not None for value in (args.repo, args.snapshot, args.task, args.delivery)):
                 if not (args.repo and args.snapshot and args.task):
                     raise EvidenceError("broker proof validation needs repo, snapshot and task")
                 snapshot = json.loads(safe_read(args.snapshot))
@@ -926,6 +1020,7 @@ def main() -> int:
                     raise EvidenceError("broker proof validation needs one exact task")
                 if not COMMIT_RE.fullmatch(args.head) or not COMMIT_RE.fullmatch(args.base):
                     raise EvidenceError("broker proof validation needs exact commits")
+                body = attach_host_proof(body, args.delivery)
                 validate_proof(matches[0], body, args.repo, args.base, args.head)
             atomic_write(
                 args.output,
@@ -1006,6 +1101,12 @@ def main() -> int:
                 request_role=args.request_role,
                 request_attempt=args.attempt,
             ))
+    except HostProofPending:
+        print(
+            f"review-evidence: host proof missing delivery={args.delivery} base={args.base} head={args.head}",
+            file=sys.stderr,
+        )
+        return 75
     except (OSError, ValueError, EvidenceError) as exc:
         print(f"review-evidence: {exc}", file=sys.stderr)
         return 1

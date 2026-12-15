@@ -972,6 +972,29 @@ class GitHubPaginationTest(unittest.TestCase):
             ],
             calls)
 
+    def test_reopened_feature_preserves_integrated_history_and_retries(self):
+        milestone = {"number": 7, "state": "closed", "description": "Original plan"}
+        self.github.milestone = lambda _feature_id: ("owner/repo", milestone)
+        self.github.export = lambda _feature_id: [{"status": "Ready to deploy"}]
+
+        def update(*args):
+            self.assertEqual(args[:4], ("api", "-X", "PATCH", "repos/owner/repo/milestones/7"))
+            for field in args[5::2]:
+                key, value = field.split("=", 1)
+                milestone[key] = value
+
+        self.github.raw_gh = mock.Mock(side_effect=update)
+        queued = next(s for s in self.ns["FEATURE_STATUSES"] if s.get("initial"))
+        working = next(s for s in self.ns["FEATURE_STATUSES"] if s.get("kind") == "working")
+        self.github.set_feature_state(7, queued)
+        self.assertEqual(self.github.current_feature_status(7), queued["name"])
+        self.github.set_feature_state(7, queued)
+        self.github.raw_gh.assert_called_once()
+        self.github.set_feature_state(7, working)
+        self.assertEqual(self.github.current_feature_status(7), working["name"])
+        self.assertIn("Original plan", milestone["description"])
+        self.assertEqual(milestone["description"].count("feature-state:start"), 1)
+
     def test_closed_feature_status_uses_only_unambiguous_fallback(self):
         self.github.milestone = lambda _feature_id: (
             "owner/repo", {"number": 7, "state": "closed"})

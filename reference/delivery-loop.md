@@ -117,7 +117,10 @@ timing and file protection. The monitoring job owns measurement accuracy.
   next window for longitudinal analysis. A recorded goal is fixed for that
   generation. A fresh generation starts with its own job and receipt.
 - On recurrence the supervisor rechecks current routing, the integrated
-  source and release authority. It records a deduplicated notice and reopens
+  source and release authority. It saves the triggering observation in
+  `outcome-pending.json` before the first tracker write. An interrupted handoff
+  resumes with that observation and fresh authority checks, even if a later
+  window has started. It records a deduplicated notice and reopens
   the feature. Markdown creates a new research task for the next scan.
   On other trackers, assign fresh queued work under the reopened feature.
   Prior integrated tasks and their approvals remain intact. Human holds

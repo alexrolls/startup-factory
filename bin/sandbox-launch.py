@@ -76,9 +76,16 @@ Keep all
 product files unchanged. If context or a binding is missing, post findings or
 andon and stop. Host paths and host workflow commands in the role brief are
 context only; use the guest paths and broker helpers above.
-
-Role brief:
 """
+    if kind == "task":
+        text += """
+For work-kind: defect or a named preview-check, include the exact Files:
+declaration and this literal line before the [review-request] signature.
+Review-Proof-Source: host
+Omit inline proof and paths to evidence. The host operator will collect proof
+against the imported commit following reference/review-proof.md.
+"""
+    text += "\nRole brief:\n"
     text += brief.read_text(encoding="utf-8")
     if preset:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", preset):

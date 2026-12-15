@@ -133,6 +133,12 @@ STATUS_CONFIG=config/statuses.config.json
 EOF
 LAUNCH=".claude/skills/pm/bin/launch-team.sh"
 
+# Even ad-hoc role launches use the real adapter to check the intake.
+for feature in FEAT-{MALFORMED,ENV,MANDATORY,BAD,QUOTED,DIRECT,UNMANAGED,1,CODEX,GEMINI,GEMINI-SWARM,DSH,UNMARKED,CLAUDE,WRAPPER} \
+    FEAT-{MANUAL,HOME,BROKER,INFRA,SECURITY,2,T,PORTABLE-REAPER,REAPER,RELEASE,SIMULTANEOUS,LIFE,RESTART-ROLE}; do
+  printf '# Launch fixture [Planned]\n\n## 1 Ready [Planned]\n\nImplement change.\n' > "$feature"
+done
+
 prepare_task_claim() { # team feature task role attempt [target]
   local claim_team="$1" claim_feature="$2" claim_task="$3" claim_role="$4"
   local claim_attempt="$5" claim_target="${6:-Active}" claim_workspace claim_id
@@ -662,6 +668,38 @@ sed_i "s|^BROKER_LIFECYCLE_ROOT=.*|BROKER_LIFECYCLE_ROOT=\"$LIFECYCLE_ROOT\"|" "
 sed_i 's|^AGENT_SANDBOX_RUNNER=.*|AGENT_SANDBOX_RUNNER="'"$SANDBOX_RUNNER"'"|' "$CFG_SANDBOX"
 sed_i 's|^AGENT_SANDBOX_ENFORCED=.*|AGENT_SANDBOX_ENFORCED=true|' "$CFG_SANDBOX"
 : > "$SANDBOX_RUNNER_LOG"
+
+# -- Intake must precede any roster member, even with preflight disabled. -----
+mkdir intake
+cat > intake/feature.md <<'EOF'
+# Intake [Planned]
+
+## 1 Failure [Planned]
+
+work-kind: defect
+
+## 2 Unclear [Planned]
+
+triage-question: Private question
+EOF
+for operation in team gate-team start relaunch; do
+  case "$operation" in
+    team|gate-team) launch_args=("$operation" full-stack "deferred-$operation" intake/feature.md) ;;
+    *) launch_args=("$operation" "deferred-$operation" intake/feature.md backend) ;;
+  esac
+  if outcome="$(SKIP_PREFLIGHT=1 TEAM_RUNNER=background "$LAUNCH" "${launch_args[@]}" 2>&1)"; then
+    echo "FAIL: $operation launched only deferred work"; FAILURES=$((FAILURES+1))
+  else
+    check "$operation reports its intake refusal" grep -q 'triage' <<< "$outcome"
+    check "$operation keeps intake details private" test "${outcome#*Private question}" = "$outcome"
+  fi
+  check "$operation composed no agent prompt" test ! -d ".teamwork/deferred-$operation/prompts"
+done
+check "planning can still compose an intake prompt" "$LAUNCH" compose intake-plan intake/feature.md team-lead
+printf '\n## 3 Existing review [Review]\n' >> intake/feature.md
+check "an ongoing review can launch its gate" env TEAM_RUNNER=background "$LAUNCH" start intake-review intake/feature.md team-lead
+sed_i 's/Existing review \[Review\]/New change [Planned]/' intake/feature.md
+check "independent queued work can launch alongside deferrals" env TEAM_RUNNER=background "$LAUNCH" start intake-mixed intake/feature.md team-lead
 
 # -- start: composes prompt, runs stub in background mode ---------------------
 TEAM_RUNNER=background "$LAUNCH" start test-feature FEAT-1 backend

@@ -304,6 +304,22 @@ def replace_managed_block(text, key, body, *, standalone_markers=False):
     text = text.rstrip()
     return (text + '\n\n' if text else '') + block + '\n'
 
+def managed_feature_status(milestone):
+    """Distinguish a reopened queue from work completed in an earlier generation."""
+    description = milestone.get('description') or ''
+    start = '<!-- agent-squad:feature-state:start -->'
+    end = '<!-- agent-squad:feature-state:end -->'
+    if start in description or end in description:
+        _before, _marker, rest = description.partition(start)
+        name, _marker, _after = rest.partition(end)
+        if description.count(start) != 1 or description.count(end) != 1 or not _marker:
+            die('milestone has invalid managed feature-state markers — andon')
+        status = feature_status_by_name(name.strip())
+        if status.get('terminal') or status.get('kind') not in ('queued', 'working'):
+            die('open milestone has an invalid managed feature status — andon')
+        return status['name']
+    return None
+
 def strip_managed_block(text, key):
     """Remove one generated block, preserving all user-authored text.
 
@@ -1895,6 +1911,9 @@ class GitHubIssues:
         if milestone.get('state') == 'closed':
             return self.resolve_closed_status(
                 FEATURE_STATUSES, feature_tool_value, [])
+        managed = managed_feature_status(milestone)
+        if managed is not None:
+            return managed
         tasks = self.export(feature_id)
         initial = next(s['name'] for s in TASK_STATUSES if s.get('initial'))
         if any(task.get('status') != initial for task in tasks):
@@ -1904,10 +1923,17 @@ class GitHubIssues:
     def set_feature_state(self, feature_id, status):
         repo, milestone = self.milestone(feature_id)
         target = 'closed' if 'closed' in feature_tool_value(status) else 'open'
-        if milestone.get('state') == target:
-            return
-        self.raw_gh('api', '-X', 'PATCH', 'repos/%s/milestones/%s' % (repo, milestone['number']),
-                    '-f', 'state=%s' % target)
+        fields = []
+        if milestone.get('state') != target:
+            fields.extend(['-f', 'state=%s' % target])
+        if target == 'open':
+            current = milestone.get('description') or ''
+            description = replace_managed_block(current, 'feature-state', status['name'])
+            if description != current:
+                fields.extend(['-f', 'description=%s' % description])
+        if fields:
+            self.raw_gh('api', '-X', 'PATCH', 'repos/%s/milestones/%s' % (repo, milestone['number']),
+                        *fields)
 
     def export(self, feature_id):
         _repo, milestone = self.milestone(feature_id)
@@ -2281,18 +2307,9 @@ class GitLabIssues:
         milestone = self.milestone(feature_id)
         if milestone['state'] == 'closed':
             return feature_generic_of('milestone closed')
-        description = milestone.get('description') or ''
-        start = '<!-- agent-squad:feature-state:start -->'
-        end = '<!-- agent-squad:feature-state:end -->'
-        if start in description or end in description:
-            _before, _marker, rest = description.partition(start)
-            name, _marker, _after = rest.partition(end)
-            if description.count(start) != 1 or description.count(end) != 1 or not _marker:
-                die('GitLab milestone has invalid managed feature-state markers — andon')
-            status = feature_status_by_name(name.strip())
-            if status.get('terminal') or status.get('kind') not in ('queued', 'working'):
-                die('GitLab open milestone has an invalid managed feature status — andon')
-            return status['name']
+        managed = managed_feature_status(milestone)
+        if managed is not None:
+            return managed
         initial = initial_status()['name']
         statuses = [self.issue_status(issue)[0] for issue in self.milestone_issues(milestone)]
         if any(status != initial for status in statuses):

@@ -76,6 +76,11 @@ comments have no authenticated broker receipt.
    specialist gate only in prose. Use the preset's
    declared tracks; the base tracks are `backend`, `frontend`, and `qa`, and a
    specialist preset may add an explicit lane such as Deep LLM's `llm`.
+   For a defect, get reproduction evidence before launch. Include
+   `triage-reproduction: reproduced` in the draft description only after
+   confirmation. Record pending reproduction or an open question otherwise.
+   Ask the principal-architect to update existing descriptions. Name a
+   `preview-check` only when the operator has configured it.
 4. Send the same draft and evidence to the principal-architect and sceptical-
    architect independently. Require both planning approvals. Resolve findings
    through evidence and revision; unresolved material disagreement follows the
@@ -96,7 +101,11 @@ comments have no authenticated broker receipt.
    the dispatcher; Team Lead, Principal Architect, Sceptical Architect, Senior
    Security Engineer, optional reviewer/QA specialists, and integrator remain
    batched queue consumers.
-7. Launch: `bin/launch-team.sh start <team> <featureId> <role>...` (or spawn each
+7. Check the complete feature export with `bin/triage.py` as described in
+   `reference/delivery-loop.md`. Start execution only for ready work.
+   Keep deferred tasks visible to dependency and release checks. Continue
+   independent reviews and active work. Launch with
+   `bin/launch-team.sh start <team> <featureId> <role>...` (or spawn each
    role natively in your harness from a `compose`d prompt — see
    `reference/orchestration.md` → *Harness mode*).
 8. **Let machinery claim.** `dispatch.sh` owns the claim lock, concurrency cap,

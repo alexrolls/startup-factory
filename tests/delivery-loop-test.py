@@ -278,6 +278,29 @@ class Outcomes(unittest.TestCase):
         )
         self.assertIn("**Assignee:** backend", self.feature.read_text())
 
+    def test_resume_interrupted_followup_in_next_window(self):
+        self.observe(11)
+        run = pm.run
+
+        def interrupt(args, **kwargs):
+            if "outcome-followup" in args:
+                raise pm.MonitorError("interrupted followup")
+            return run(args, **kwargs)
+
+        with patch.object(pm, "run", side_effect=interrupt):
+            with self.assertRaisesRegex(pm.MonitorError, "interrupted followup"):
+                self.check()
+        self.now += timedelta(seconds=60)
+        self.observe(1, window=2)
+        self.check()
+        self.check()
+        self.assertEqual(self.entry["outcome"]["window"], 1)
+        self.assertEqual(self.entry["outcome"]["actual"], 11)
+        self.assertEqual(self.entry["outcome"]["decision"], "regressed")
+        self.assertEqual(self.feature.read_text().count("## 2 Investigate"), 1)
+        self.assertEqual(self.feature.read_text().count("[outcome-regression]"), 1)
+        self.assertFalse((self.job / "outcome-pending.json").exists())
+
     def test_no_action_before_due_missing_stale_or_dry(self):
         self.check()
         self.observe(11)

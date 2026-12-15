@@ -56,6 +56,63 @@ declaration, configured validation evidence, acceptance results and remaining
 limitations. If either commit changes, rerun the collector and request a
 fresh review.
 
+## When the host creates the reviewed commit
+
+For a single-pass sandbox that imports the candidate after the guest exits,
+the guest signs its normal request with one literal line in place of both
+proof lines.
+
+```text
+Review-Proof-Source: host
+```
+
+Keep the exact `Files:` declaration. Do not mix the host field with inline
+proof or supply a path. The broker derives the path from the protected
+delivery ID. The guest has no access to the lifecycle directory.
+
+1. Process the pending entry after import. A missing proof at the first
+   bind leaves the request pending. The broker prints `delivery=… base=…
+   head=…` and exits 75 after processing the rest of the batch. No review
+   comment or status change occurs for this entry. Verify those IDs against
+   the host's accepted package before proceeding.
+2. Run the collector above in the isolated runner for those exact commits.
+   The operator checks both generated lines and supporting results before
+   staging them. Never execute candidate code under the broker identity.
+3. Pause outbox retries during staging. As the broker operator, set
+   `BROKER_LIFECYCLE_ROOT` to the canonical directory from the trusted team
+   config and `DELIVERY` to the ID reported by the broker. Use the private
+   copy of `proof.md` from the runner. This example creates a new file
+   without overwriting an earlier result.
+
+```sh
+umask 077
+python3 -I - "$BROKER_LIFECYCLE_ROOT" "$DELIVERY" "$private/proof.md" <<'PY'
+import os, re, sys
+from pathlib import Path
+root, delivery, source = sys.argv[1:]
+if not re.fullmatch(r"delivery-[0-9a-f]{32}", delivery):
+    raise SystemExit("invalid delivery ID")
+folder = Path(root) / "review-proofs"
+folder.mkdir(mode=0o700, exist_ok=True)
+if folder.resolve(strict=True) != folder:
+    raise SystemExit("use a canonical path")
+data = Path(source).read_bytes()
+fd = os.open(folder / (delivery + ".md"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
+with os.fdopen(fd, "wb") as stream:
+    stream.write(data)
+PY
+```
+
+4. Resume the outbox or retry the same entry. The broker reads a single
+   regular file of at most 8 KiB in mode 0400 or 0600. Both directories
+   require mode 0700. All three must be owned by root or the broker.
+   The broker checks the exact two lines, test blob, commit pair and required
+   preview ID, then includes the proof in the authenticated publication.
+   It preserves the signed source. Missing proof after binding, unsafe
+   storage, a changed proof or a mismatched package causes rejection.
+   Keep the file until publication completes. Subsequent integration checks
+   use the published evidence and its protected receipt.
+
 ## How to verify
 
 1. Confirm the failure was the intended assertion. The collector requires

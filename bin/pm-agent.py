@@ -3825,15 +3825,25 @@ def check_outcome(
     if window < 1:
         return
 
-    path = Path(goal["observationFile"])
-    if not path.is_absolute():
-        raise MonitorError("outcome observations require an absolute path")
-    if not path.exists() and not path.is_symlink():
-        print(f"pm-agent: {label} awaiting observation for window {window}")
-        return
-    path = validate_protected_config_path(path, "outcome observation")
-    require_external_automation_config(path, project)
-    observation = load_private_json(path, "outcome observation")
+    # Freeze the original observation before the first tracker write. An
+    # interrupted handoff must finish even if the monitor rolls to a new window.
+    pending = job_dir / "outcome-pending.json"
+    resuming = pending.exists() or pending.is_symlink()
+    if resuming:
+        handoff = load_private_json(pending, "pending outcome")
+        observation = handoff.get("observation")
+        if handoff.get("contract") != contract or not isinstance(observation, dict):
+            raise MonitorError("pending outcome does not match the protected goal")
+    else:
+        path = Path(goal["observationFile"])
+        if not path.is_absolute():
+            raise MonitorError("outcome observations require an absolute path")
+        if not path.exists() and not path.is_symlink():
+            print(f"pm-agent: {label} awaiting observation for window {window}")
+            return
+        path = validate_protected_config_path(path, "outcome observation")
+        require_external_automation_config(path, project)
+        observation = load_private_json(path, "outcome observation")
     if (
         set(observation) != {"jobId", "featureId", "metric", "window", "windowSeconds", "observedAt", "actual"}
         or observation["jobId"] != identity["jobId"] or observation["featureId"] != feature
@@ -3846,7 +3856,11 @@ def check_outcome(
     observed = outcome_time(observation["observedAt"])
     if observed > now or (observed - started) // timedelta(seconds=seconds) != observation["window"]:
         raise MonitorError("observation is outside its reporting interval")
-    if observation["window"] != window:
+    if resuming:
+        if observation["window"] > window:
+            raise MonitorError("pending outcome is ahead of the reporting interval")
+        window = observation["window"]
+    elif observation["window"] != window:
         print(f"pm-agent: {label} awaiting fresh observation for window {window}")
         return
     baseline, target, actual = goal["baseline"], goal["target"], observation["actual"]
@@ -3862,6 +3876,8 @@ def check_outcome(
         "regressed": recurrence,
     }
     print(f"pm-agent: {label} outcome {decision} in window {window}")
+    if resuming and not recurrence:
+        raise MonitorError("pending outcome is not a recurrence")
     if recurrence:
         # Keep the original integrated work and receipts intact. A new task
         # goes through design and review in the next feature generation.
@@ -3879,6 +3895,8 @@ def check_outcome(
         if read_release_job_result(job_dir, identity) != release:
             raise MonitorError("release authority changed during outcome check")
         if not dry_run:
+            if not resuming:
+                atomic_private_json(pending, {"contract": contract, "observation": observation})
             delivery = "outcome-" + identity["jobId"]
             post_once(
                 goal["taskId"], delivery,
@@ -3896,6 +3914,8 @@ def check_outcome(
                 )
     if not dry_run:
         atomic_private_json(receipt, report)
+        if recurrence:
+            pending.unlink(missing_ok=True)
         entry["outcome"] = report
 
 
@@ -4041,6 +4061,7 @@ def one_pass(*, dry_run: bool) -> int:
                 )
         registered_at_start = set(features)
         outcome_errors: list[str] = []
+        interrupted_outcomes: set[str] = set()
         goals = config.get("outcomes", {})
         if not isinstance(goals, dict):
             raise MonitorError("outcomes must map feature IDs to protected goals")
@@ -4052,6 +4073,7 @@ def one_pass(*, dry_run: bool) -> int:
                 check_outcome(entry, goals[feature_id], project, lifecycle_root, env,
                               config, ignored_labels, dry_run=dry_run)
             except (MonitorError, OSError, ValueError, RecursionError) as exc:
+                interrupted_outcomes.add(feature_id)
                 outcome_errors.append(f"outcome check for {safe_log_value(feature_id)}: {exc}")
 
         # A durable registration is not a durable authorization. Re-evaluate
@@ -4210,6 +4232,8 @@ def one_pass(*, dry_run: bool) -> int:
         new_count = 0
         limit = integer_setting(config, "maxFeaturesPerPass", 1, 1, 1000)
         for feature_id in sorted(groups):
+            if feature_id in interrupted_outcomes:
+                continue
             previous = features.get(feature_id)
             if previous is not None and previous.get("state") != "deployed":
                 continue
