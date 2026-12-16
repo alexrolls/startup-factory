@@ -765,20 +765,70 @@ Read the full contracts before enabling unattended or production operation:
 
 ## What's new in 0.6.1
 
-- **[Agent evaluations](evals/README.md)** now cover 41 decisions across 30 roles.
-  Version 2 rejects unlisted actions and evidence, checks the evaluation
-  inputs against the installed briefs, and keeps descriptive case IDs out of
-  blind exports. For manual grading, save the private mapping with `--key-out`.
-- **[Intake triage](reference/delivery-loop.md#triage-before-launch)** keeps active
-  tasks and reviews ahead of new duplicates. A match with completed work
-  prompts a check for recurrence.
-- **[Regression proof](reference/review-proof.md)** rejects conflicting results
-  and ignores echoed test source in tracebacks. Fetch both commits and the
-  history connecting them on the runner and broker.
-- **[Outcome checks](reference/delivery-loop.md#schedule-post-release-measurements)**
-  recheck release authority when resuming an interrupted handoff. Set
-  `allowPreviousWindow` to `true` on a new goal to recover one missed interval.
-  Existing goals still require a fresh reading by default.
+Suppose a customer receives two invoice notifications. A second report arrives
+while the team is reviewing a fix. Version 0.6.1 keeps that review moving,
+checks the regression test's failure and success signals, and helps
+the team investigate if duplicates return after release.
+
+### Blind evaluations cover 41 decisions across 30 roles
+
+The [v2 suite](evals/README.md) adds four scenarios to the original 37.
+Two ask a backend engineer when to send a private diagnostic summary and
+when to stop because a tracker comment changed the recipient. The other
+two check whether security and architecture reviewers approve work when
+all required evidence is present.
+
+The grader now rejects unlisted actions and evidence, even when the answer
+also includes the right decision. By default it checks the input fingerprint
+against the installed role briefs, vocabulary and instructions. You can
+still [replay v1 trials](evals/README.md#recorded-trials) with their original rubric.
+
+For a manual trial, run the following from the checkout or installed skill.
+
+```sh
+umask 077
+work=$(mktemp -d)
+python3 bin/run_agent_evals.py --emit-packets --key-out "$work/key.json" > "$work/packets.json"
+```
+
+Give each candidate only its individual packet. The v2 export now uses
+opaque IDs. Keep `key.json` private to map answers back to the original cases.
+The [automatic runner](evals/README.md#run-a-new-trial) handles this mapping for you.
+
+### New reports no longer displace active work
+
+When two reports share a `triage-key`, [triage](reference/delivery-loop.md#triage-before-launch)
+keeps work in progress or review ahead of queued duplicates. If the only
+match is a completed task, the report gets `needs-clarification` and the
+earlier task's ID so someone can check for recurrence. Tasks with malformed
+metadata are deferred individually. If an active task's resource claims
+are unreadable, parallel starts wait until those claims are clear.
+
+### Regression proof rejects conflicting test results
+
+A traceback can echo an assertion containing “duplicate notification” even
+when setup failed before the assertion ran. The [collector](reference/review-proof.md)
+ignores echoed test source and rejects logs containing both outcome markers.
+Choose distinct single-line failure and success phrases that do not contain
+each other. Both the runner and broker now verify the exact commit objects
+and their ancestry. Fetch both commits and the history connecting them.
+Reviewers should still inspect the logs to confirm the intended assertion failed.
+
+### Interrupted outcome checks resume safely
+
+The [supervisor](reference/delivery-loop.md#schedule-post-release-measurements)
+checks saved results against the release goal and rechecks holds and release
+authority between tracker updates. On Markdown boards, a retry pauses if
+someone has retitled the investigation, so the team can reconcile the
+existing task without creating a duplicate.
+
+By default only the latest completed reporting window is eligible. If your
+monitor can miss a poll, set `"allowPreviousWindow": true` on a new goal
+before the first observation. This lets the supervisor process the immediately
+preceding window once, provided the reading was recorded on time and is still
+available. Leave goals with existing receipts unchanged.
+
+See [Safe updates](#safe-updates) to preview, apply and verify the upgrade.
 
 ## What's new in 0.6.0
 
