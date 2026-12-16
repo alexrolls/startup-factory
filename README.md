@@ -46,7 +46,7 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 - [Bring your own agents, tracker, and stack](#bring-your-own-agents-tracker-and-stack)
 - [Choose how much autonomy you want](#choose-how-much-autonomy-you-want)
 - [Safety is part of the architecture](#safety-is-part-of-the-architecture)
-- [What's new](#whats-new-in-060)
+- [What's new](#whats-new-in-061)
 - [Documentation](#documentation)
 - [Project status](#project-status)
 - [Contributing](#contributing)
@@ -763,11 +763,28 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
 
+## What's new in 0.6.1
+
+- **[Agent evaluations](evals/README.md)** now cover 41 decisions across 30 roles.
+  Version 2 rejects unlisted actions and evidence, checks the evaluation
+  inputs against the installed briefs, and keeps descriptive case IDs out of
+  blind exports. For manual grading, save the private mapping with `--key-out`.
+- **[Intake triage](reference/delivery-loop.md#triage-before-launch)** keeps active
+  tasks and reviews ahead of new duplicates. A match with completed work
+  prompts a check for recurrence.
+- **[Regression proof](reference/review-proof.md)** rejects conflicting results
+  and ignores echoed test source in tracebacks. Fetch both commits and the
+  history connecting them on the runner and broker.
+- **[Outcome checks](reference/delivery-loop.md#schedule-post-release-measurements)**
+  recheck release authority when resuming an interrupted handoff. Set
+  `allowPreviousWindow` to `true` on a new goal to recover one missed interval.
+  Existing goals still require a fresh reading by default.
+
 ## What's new in 0.6.0
 
 | Capability | How to use it |
 | --- | --- |
-| [Agent evaluations](evals/README.md) | Run 41 decision scenarios across 30 roles, or replay [version 1](evals/examples/v1/agents.json) for historical comparisons. |
+| [Agent evaluations](evals/README.md) | Replay the [original 37 scenarios](evals/examples/v1/agents.json) across 30 roles, or run a candidate against blind inputs. |
 | [Intake triage](reference/delivery-loop.md#triage-before-launch) | Run `python3 bin/triage.py tasks.json` on a feature export to explain which tasks can proceed. |
 | [Regression and preview evidence](reference/review-proof.md) | Collect failure and success evidence against exact commits, plus a named preview check when requested. |
 | [Task services](reference/task-services.md) | Give an isolated job a named private operation while its host retains the credential. Requires a compatible relay. |
