@@ -2521,7 +2521,7 @@ queued = [task for task in tasks if kinds[task["status"]] == "queued"]
 # Planning can have no tasks yet. Reviews, active work and closeout still
 # need their gates even if all new tasks are deferred.
 if queued and not any(kinds[task["status"]] in {"working", "review"} for task in tasks):
-    results = triage_tasks(tasks)
+    results = triage_tasks(tasks, board)
     if not any(results[task["taskId"]]["decision"] == "ready" for task in queued):
         raise SystemExit("launch-team: triage deferred all queued tasks. Check the feature export with bin/triage.py")
 PY

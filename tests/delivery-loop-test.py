@@ -51,14 +51,14 @@ class Triage(unittest.TestCase):
         self.root = Path(work.name).resolve()
         self.path = self.root / "tasks.json"
 
-    def run_plan(self, tasks, *args):
+    def run_plan(self, tasks, *args, execution="sequential", skill=ROOT):
         self.path.write_text(json.dumps({"featureId": "f", "tasks": tasks}))
         return subprocess.run(
             [
                 sys.executable,
                 BIN / "dispatch-plan.py",
                 "--skill",
-                ROOT,
+                skill,
                 "--workdir",
                 self.root,
                 "--team",
@@ -68,7 +68,7 @@ class Triage(unittest.TestCase):
                 "--stuck-minutes",
                 "15",
                 "--execution",
-                "sequential",
+                execution,
                 *args,
             ],
             text=True,
@@ -112,6 +112,133 @@ class Triage(unittest.TestCase):
         data = json.loads(raw)["tasks"]
         self.assertEqual(data["old"]["decision"], "ready")
         self.assertEqual(data["defect"]["decision"], "needs-clarification")
+
+    def test_invalid_metadata_does_not_claim_or_shadow_valid_work(self):
+        broken = [
+            task("A", "work-kind: wrong"),
+            task("B", "work-kind:"),
+            task(
+                "C",
+                "work-kind: defect\rWORK-KIND: change\rtriage-reproduction: reproduced",
+            ),
+            task("D", "review-gates: qa, qa"),
+            task("E", "model-profile: unknown"),
+        ]
+        for item in broken:
+            item["description"] += "\ntriage-key: retries"
+        ready = task("F", "work-kind: change\ntriage-key: retries")
+        self.assertIn(
+            "claim-task\tbackend\tF\t1", self.run_plan(broken + [ready]).stdout
+        )
+        self.assertFalse(pm.has_launch_eligible_task(broken, {"Planned"}))
+        raw = subprocess.check_output([sys.executable, BIN / "triage.py", self.path])
+        report = json.loads(raw)["tasks"]
+        for item in broken:
+            self.assertEqual(report[item["taskId"]]["decision"], "needs-clarification")
+        self.assertEqual(report["F"]["decision"], "ready")
+
+    def test_invalid_active_metadata_preserves_concurrency_and_holds(self):
+        active = task("A", "work-kind: wrong", "Active")
+        active["assignee"] = "backend"
+        ready = task("B", "parallel-safe: true\nfiles: docs/guide.md")
+        for status in ("Active", "Review"):
+            active["status"] = status
+            for mode in ("sequential", "parallel"):
+                with self.subTest(status=status, mode=mode):
+                    result = self.run_plan(
+                        [active, ready, task("C", "", "Blocked")], execution=mode
+                    )
+                    self.assertIn("blocked-hold\tC", result.stdout)
+                    self.assertNotIn("launch-task", result.stdout)
+                    self.assertNotIn("claim-task", result.stdout)
+        self.assertIn(
+            "claim-task\tbackend\tB",
+            self.run_plan([ready], execution="parallel").stdout,
+        )
+
+    def test_inflight_reports_survive_lower_ids_and_reported_fixes(self):
+        key = "triage-key: retries"
+        active = task("#9", key, "Active")
+        active["assignee"] = "backend"
+        queued = task("#10", key)
+        review = task("#8", key, "Review")
+        fixed = task(
+            "#1", key + "\ntriage-reproduction: passes\ntriage-fixed-in: " + "a" * 40
+        )
+        for items in (
+            [queued, active],
+            [review, queued],
+            [fixed, active, review, queued],
+        ):
+            with self.subTest(items=items):
+                result = self.run_plan(items)
+                self.assertNotIn("claim-task", result.stdout)
+                if active in items:
+                    self.assertIn("launch-task\tbackend\t#9", result.stdout)
+                self.assertFalse(pm.has_launch_eligible_task(items, {"Planned"}))
+                data = json.loads(
+                    subprocess.check_output(
+                        [sys.executable, BIN / "triage.py", self.path]
+                    )
+                )["tasks"]
+                self.assertEqual(data["#10"]["decision"], "duplicate")
+                self.assertIn(data["#10"]["duplicateOf"], {"#8", "#9"})
+                for item in (active, review):
+                    if item in items:
+                        self.assertEqual(data[item["taskId"]]["decision"], "ready")
+                        runtime.require_triaged_task({"tasks": items}, item["taskId"])
+        active["description"] += "\ntriage-question: Awaiting confirmation"
+        with self.assertRaisesRegex(SystemExit, "needs-clarification"):
+            runtime.require_triaged_task({"tasks": [active, queued]}, "#9")
+
+    def test_historical_match_requires_clarification_on_a_custom_board(self):
+        board = json.loads((ROOT / "config/statuses.config.json").read_text())
+        names = {
+            "queued": "Next",
+            "working": "Started",
+            "review": "Checking",
+            "integrated": "Done",
+        }
+        for status in board["tasks"]["statuses"]:
+            status["name"] = names.get(status["kind"], status["name"])
+        config = self.root / "config/statuses.config.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps(board))
+        key = "triage-key: retries"
+        queued = task("#2", key, "Next")
+        other = task("#1", key, "Done")
+        with (
+            patch.object(pm, "SKILL_DIR", self.root),
+            patch.object(runtime, "SKILL_DIR", self.root),
+        ):
+            for status in ("Done", "Started", "Checking"):
+                with self.subTest(status=status):
+                    other["status"] = status
+                    other["taskId"] = "#1" if status == "Done" else "#9"
+                    items = [queued, other]
+                    self.assertNotIn(
+                        "claim-task", self.run_plan(items, skill=self.root).stdout
+                    )
+                    self.assertFalse(pm.has_launch_eligible_task(items, {"Next"}))
+                    command = [
+                        sys.executable,
+                        BIN / "triage.py",
+                        self.path,
+                        "--status-config",
+                        config,
+                    ]
+                    data = json.loads(subprocess.check_output(command))["tasks"]
+                    expected = (
+                        "needs-clarification" if status == "Done" else "duplicate"
+                    )
+                    self.assertEqual(data["#2"]["decision"], expected)
+                    if status == "Done":
+                        self.assertEqual(data["#2"]["relatedTaskId"], "#1")
+                    with self.assertRaisesRegex(SystemExit, expected):
+                        runtime.require_triaged_task({"tasks": items}, "#2")
+        # A terminal sibling remains historical even if its ID sorts last.
+        original = [task("#2", key), task("#9", key, "Ready to deploy")]
+        self.assertNotIn("claim-task", self.run_plan(original).stdout)
 
     def test_authoritative_claim_and_restart(self):
         item = task("A", "triage-question: Missing scope", "Active")
@@ -234,8 +361,7 @@ class Outcomes(unittest.TestCase):
                 dry_run=dry_run,
             )
 
-    def test_real_supervisor_pass_and_replay_after_interruption(self):
-        self.observe(12)
+    def supervisor_pass(self):
         with (
             patch.object(
                 pm,
@@ -257,7 +383,11 @@ class Outcomes(unittest.TestCase):
             patch.object(pm, "ACTIVE_TRUSTED_PATH", os.environ["PATH"]),
             patch.object(pm, "utc_now", return_value=self.now),
         ):
-            self.assertEqual(pm.one_pass(dry_run=False), 0)
+            return pm.one_pass(dry_run=False)
+
+    def test_real_supervisor_pass_and_replay_after_interruption(self):
+        self.observe(12)
+        self.assertEqual(self.supervisor_pass(), 0)
         receipt = self.job / "outcome.json"
         self.assertEqual(json.loads(receipt.read_text())["decision"], "regressed")
         receipt.unlink()
@@ -277,6 +407,198 @@ class Outcomes(unittest.TestCase):
             capture_output=True,
         )
         self.assertIn("**Assignee:** backend", self.feature.read_text())
+
+    def test_prose_and_unrelated_comments_cannot_acknowledge_a_handoff(self):
+        delivery = "outcome-" + self.identity["jobId"]
+        self.feature.write_text(
+            self.original
+            + f"\ndelivery-id: {delivery}\noutcome-investigation: {delivery}\n"
+            + f"\n> [note] A reference\n> delivery-id: {delivery}\n"
+            + f"\n## 2 Unrelated [Ready to deploy]\n\nExample outcome-investigation: {delivery}\n"
+        )
+        self.observe(12)
+        self.check()
+        (self.job / "outcome.json").unlink()
+        self.check()
+        content = self.feature.read_text()
+        self.assertEqual(content.count("[outcome-regression]"), 1)
+        self.assertEqual(
+            content.count("## 3 Investigate recurring outcome from [task] 1 [Planned]"),
+            1,
+        )
+        self.assertEqual(content.count("work-kind: research"), 1)
+
+    def test_interrupted_handoff_does_not_duplicate_an_edited_investigation(self):
+        self.observe(12)
+        write = pm.atomic_private_json
+
+        def interrupt(path, value):
+            if path.name == "outcome.json":
+                raise pm.MonitorError("interrupted receipt")
+            return write(path, value)
+
+        with patch.object(pm, "atomic_private_json", side_effect=interrupt):
+            with self.assertRaisesRegex(pm.MonitorError, "interrupted receipt"):
+                self.check()
+        created = self.feature.read_text()
+        for edit in (
+            created.replace("Investigate recurring", "Investigate historical"),
+            created.replace("work-kind: research", "work-kind: operations"),
+            created.replace(
+                "work-kind: research", "work-kind: research\nwork-kind: change"
+            ),
+            created.replace("1 [Planned]", "1 [Blocked]"),
+            created.replace(
+                "work-kind: research", "**Labels:** human-work\nwork-kind: research"
+            ),
+        ):
+            with self.subTest(edit=edit):
+                self.feature.write_text(edit)
+                with self.assertRaises(pm.MonitorError):
+                    self.check()
+                self.assertEqual(self.feature.read_text(), edit)
+                self.assertTrue((self.job / "outcome-pending.json").is_file())
+                self.assertFalse((self.job / "outcome.json").exists())
+        self.feature.write_text(created)
+        self.check()
+        self.assertEqual(self.feature.read_text(), created)
+        self.assertFalse((self.job / "outcome-pending.json").exists())
+
+    def test_new_hold_is_checked_before_each_outcome_write(self):
+        self.observe(12)
+        run = pm.run
+        for step in ("comment-once", "feature-reopen", "outcome-followup"):
+            self.feature.write_text(self.original)
+            held = []
+
+            def hold_at_write(args, **kwargs):
+                if step in args:
+                    held.append(
+                        self.feature.read_text().replace(
+                            "[Ready to deploy]", "[Blocked]"
+                        )
+                    )
+                    self.feature.write_text(held[0])
+                return run(args, **kwargs)
+
+            with (
+                self.subTest(step=step),
+                patch.object(pm, "run", side_effect=hold_at_write),
+            ):
+                with self.assertRaises(pm.MonitorError):
+                    self.check()
+                self.assertEqual(self.feature.read_text(), held[0])
+                self.assertTrue((self.job / "outcome-pending.json").is_file())
+                self.assertFalse((self.job / "outcome.json").exists())
+
+    def test_revocation_between_outcome_writes_stops_the_handoff(self):
+        self.observe(12)
+        run = pm.run
+        cancel = self.job / "cancel.json"
+        for step in ("comment-once", "feature-reopen", "outcome-followup"):
+            cancel.unlink(missing_ok=True)
+            interrupted = []
+
+            def revoke_after_write(args, **kwargs):
+                result = run(args, **kwargs)
+                if step in args:
+                    interrupted.append(self.feature.read_text())
+                    pm.request_release_job_cancel(self.job, self.identity, "run-paused")
+                return result
+
+            with (
+                self.subTest(step=step),
+                patch.object(pm, "run", side_effect=revoke_after_write),
+            ):
+                with self.assertRaisesRegex(
+                    pm.MonitorError, "release authority changed"
+                ):
+                    self.check()
+                self.assertEqual(self.feature.read_text(), interrupted[0])
+                self.assertTrue((self.job / "outcome-pending.json").is_file())
+                self.assertFalse((self.job / "outcome.json").exists())
+
+    def test_inconsistent_receipt_is_not_treated_as_a_final_decision(self):
+        self.observe(1)
+        self.check()
+        receipt = self.job / "outcome.json"
+        original = json.loads(receipt.read_text())
+        for changes in (
+            {"decision": []},
+            {"window": 0},
+            {"actual": True},
+            {"decision": "regressed"},
+            {"window_end": "wrong"},
+        ):
+            with self.subTest(changes=changes):
+                pm.atomic_private_json(receipt, {**original, **changes})
+                with self.assertRaisesRegex(pm.MonitorError, "outcome receipt"):
+                    self.check()
+        self.assertEqual(self.feature.read_text(), self.original)
+
+    def test_pending_recurrence_cannot_replace_a_recorded_window(self):
+        self.observe(1)
+        self.check()
+        receipt = self.job / "outcome.json"
+        previous = json.loads(receipt.read_text())
+        self.observe(12)
+        pm.atomic_private_json(
+            self.job / "outcome-pending.json",
+            dict(
+                contract=previous["contract"],
+                observation=json.loads(self.observation.read_text()),
+            ),
+        )
+        self.now += timedelta(seconds=60)
+        with self.assertRaisesRegex(pm.MonitorError, "pending outcome"):
+            self.check()
+        self.assertEqual(json.loads(receipt.read_text()), previous)
+        self.assertEqual(self.feature.read_text(), self.original)
+
+    def test_malformed_receipt_does_not_stop_a_second_deployed_feature(self):
+        self.observe(1)
+        self.check()
+        pm.atomic_private_json(
+            self.job / "outcome.json", {**self.entry["outcome"], "decision": []}
+        )
+        second = dict(self.entry, featureId="other", runId="c" * 20)
+        second.pop("outcome")
+        identity = pm.release_job_identity(second, self.repo, 1, ["release"])
+        job = pm.release_job_directory(self.lifecycle, identity)
+        job.mkdir(mode=0o700)
+        second["lastReleaseJob"] = dict(self.entry["lastReleaseJob"], identity=identity)
+        pm.atomic_private_json(job / "result.json", second["lastReleaseJob"])
+        registry = json.loads(self.registry.read_text())
+        registry["features"]["other"] = second
+        self.registry.write_text(json.dumps(registry))
+        self.config["outcomes"]["other"] = dict(self.goal, taskId="other-1")
+        self.observe(1, featureId="other", jobId=identity["jobId"])
+        with self.assertRaisesRegex(pm.MonitorError, "outcome receipt"):
+            self.supervisor_pass()
+        self.assertEqual(
+            json.loads((job / "outcome.json").read_text())["decision"], "achieved"
+        )
+
+    def test_malformed_release_authority_is_a_monitor_error(self):
+        self.observe(12)
+        result = self.entry["lastReleaseJob"]
+        (self.job / "result.json").write_text(json.dumps(dict(result, state=[])))
+        with self.assertRaises(pm.MonitorError):
+            self.check()
+        (self.job / "result.json").write_text(json.dumps(result))
+        pm.atomic_private_json(
+            self.job / "cancel.json",
+            dict(
+                schemaVersion=1,
+                identity=self.identity,
+                requestedAt=self.now.isoformat(),
+                reason={},
+            ),
+        )
+        with self.assertRaises(pm.MonitorError):
+            self.check()
+        self.assertFalse((self.job / "outcome.json").exists())
+        self.assertEqual(self.feature.read_text(), self.original)
 
     def test_resume_interrupted_followup_in_next_window(self):
         self.observe(11)
@@ -311,6 +633,36 @@ class Outcomes(unittest.TestCase):
         self.check()
         self.assertEqual(self.original, self.feature.read_text())
         self.assertFalse((self.job / "outcome.json").exists())
+
+    def test_explicit_catch_up_processes_one_missed_window_once(self):
+        self.goal.update(allowPreviousWindow=True)
+        self.observe(11)
+        self.now = self.start + timedelta(seconds=130)
+        self.check(dry_run=True)
+        self.assertFalse((self.job / "outcome.json").exists())
+        self.check()
+        self.check()
+        self.assertEqual(self.entry["outcome"]["window"], 1)
+        self.assertEqual(self.entry["outcome"]["decision"], "regressed")
+        self.assertEqual(self.feature.read_text().count("## 2 Investigate"), 1)
+        self.assertEqual(self.feature.read_text().count("[outcome-regression]"), 1)
+
+    def test_catch_up_cannot_replay_or_accept_arbitrarily_old_measurements(self):
+        self.observe(11)
+        self.goal.update(allowPreviousWindow="yes")
+        with self.assertRaises(pm.MonitorError):
+            self.check()
+        self.goal.update(allowPreviousWindow=True)
+        self.now = self.start + timedelta(seconds=190)
+        self.check()
+        self.assertFalse((self.job / "outcome.json").exists())
+        self.observe(1, window=3)
+        self.check()
+        self.now += timedelta(seconds=60)
+        self.observe(11, window=3, observedAt=(self.now - timedelta(seconds=60)).isoformat())
+        self.check()
+        self.assertEqual(self.entry["outcome"]["decision"], "achieved")
+        self.assertEqual(self.original, self.feature.read_text())
 
     def test_achieved_then_missed_then_regressed(self):
         self.goal.update(baseline=2, target=10)

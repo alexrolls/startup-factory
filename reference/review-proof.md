@@ -117,8 +117,11 @@ PY
 
 1. Confirm the failure was the intended assertion. The collector requires
    exit 1 and the named failure text on the base, then exit 0 and the named
-   success text on the head. Prefer markers unique to this test. Setup
-   errors, process termination and skipped tests cannot establish a fix.
+   success text on the head. Each output must exclude the opposite marker.
+   Choose single-line phrases unique to this test that do not contain each
+   other. Avoid generic suite totals such as `passed`. The collector ignores
+   echoed lines matching the test source, including pytest's `>` prefix.
+   Inspect the logs for setup errors, process termination and skipped tests.
 2. If `--evidence-dir` is set, the runner creates a new private directory
    outside the repository. It saves combined test output as `before.log` and
    `after.log`, and preview stdout as `preview.log` or `preview.png`. Compare
@@ -131,7 +134,8 @@ PY
    the existing broker receipt and independent reviews. Integration repeats
    the checks, including during replay. Missing or malformed required evidence
    blocks the request. Older in-flight defect reviews need a fresh request.
-4. The broker authenticates the submitter. It cannot independently attest
+4. Treat inline proof as the submitter's declaration. The broker
+   authenticates the submitter. It cannot independently attest
    execution or the preview environment from reported digests. Reviewers
    must inspect the test, compare the actual outputs with the claimed result,
    and independently rerun the relevant checks. Existing integration and
@@ -145,8 +149,11 @@ or the network. Run candidate code only inside the approved isolation
 boundary and keep privileged credentials outside it. The broker never
 executes a command from the proof.
 
-The runner requires two distinct 40-digit Git commit IDs in ancestry order,
-a regular test file up to 2 MiB, and regular source blobs in a bounded tree
+The runner and broker require two distinct 40-digit Git commit IDs in
+ancestry order. Resolve annotated tags to their underlying commits first.
+Fetch both commits and the history connecting them on the runner and broker.
+A shallow checkout with a gap in that history cannot verify the proof.
+The runner requires a regular test file up to 2 MiB and regular source blobs in a bounded tree
 (4 MiB listing, 128 MiB object stream). It rejects symlinks, submodules
 and tracked `.env` files. Each check has a 2 MiB output limit and a 120 second
 default deadline. Set `--timeout` to 1–1,800 seconds per check. A failed

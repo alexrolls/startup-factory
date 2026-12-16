@@ -2130,7 +2130,7 @@ def validate_release_job_result(value: dict, identity: dict) -> dict:
     if value.get("identity") != identity:
         raise MonitorError("release job result identity mismatch")
     state = value.get("state")
-    if state not in {"launching", "running", "completed", "cancelled"}:
+    if state not in ("launching", "running", "completed", "cancelled"):
         raise MonitorError("release job result has an unknown state")
     for field in ("workerPid", "releasePid"):
         if field in value and (
@@ -2178,7 +2178,7 @@ def read_release_job_result(job_dir: Path, identity: dict) -> dict:
             or not isinstance(cancellation.get("requestedAt"), str)
             or not cancellation["requestedAt"]
             or cancellation.get("reason")
-            not in {"tracker-authority-changed", "run-paused"}
+            not in ("tracker-authority-changed", "run-paused")
         ):
             raise MonitorError("release cancellation request is ambiguous")
         # The request is protected authority evidence in its own right. The
@@ -2993,7 +2993,8 @@ def has_launch_eligible_task(items: list[dict], launch_statuses: frozenset[str])
         raise MonitorError("tracker task record must be an object")
     from task_metadata import triage_tasks
 
-    intake = triage_tasks(items)
+    board = load_json(SKILL_DIR / "config" / "statuses.config.json", "status config")
+    intake = triage_tasks(items, board)
     for item in items:
         status = item.get("status")
         if not isinstance(status, str) or not status or status != status.strip():
@@ -3064,6 +3065,7 @@ def reopen_feature(
     feature_id: str,
     *,
     dry_run: bool,
+    outcome_source: str | None = None,
 ) -> str:
     target = feature_status_for_kind("queued")
     if dry_run:
@@ -3080,6 +3082,7 @@ def reopen_feature(
             "feature-reopen",
             feature_id,
             target,
+            *(["--outcome-source", outcome_source] if outcome_source else []),
         ],
         cwd=project,
         env=broker_env,
@@ -3774,6 +3777,25 @@ def outcome_number(value: object) -> bool:
     return type(value) in (float, int) and -1e15 <= value <= 1e15
 
 
+def outcome_report(
+    job_id: str, contract: str, started: datetime, goal: dict, window: int, actual: int | float,
+) -> dict:
+    """Derive both new and replayed receipts from the same protected goal."""
+    seconds = goal["windowSeconds"]
+    baseline, target = goal["baseline"], goal["target"]
+    direction = 1 if target > baseline else -1
+    achieved = direction * (actual - target) >= 0
+    recurrence = direction * (actual - baseline) <= 0
+    end = started + timedelta(seconds=window * seconds)
+    return {
+        "jobId": job_id, "contract": contract, "window": window,
+        "decision": "achieved" if achieved else "regressed" if recurrence else "missed",
+        "metric": goal["metric"], "baseline": baseline, "target": target, "actual": actual,
+        "window_start": (end - timedelta(seconds=seconds)).isoformat(), "window_end": end.isoformat(),
+        "regressed": recurrence,
+    }
+
+
 def check_outcome(
     entry: dict, goal: dict, project: Path, lifecycle_root: Path,
     env: dict[str, str], config: dict, ignored_labels: tuple[str, ...], *, dry_run: bool,
@@ -3781,7 +3803,8 @@ def check_outcome(
     """Consume one completed measurement window for a protected release."""
     fields = {"taskId", "metric", "target", "baseline", "windowSeconds", "observationFile"}
     if (
-        not isinstance(goal, dict) or set(goal) != fields
+        not isinstance(goal, dict) or set(goal) - {"allowPreviousWindow"} != fields
+        or type(goal.get("allowPreviousWindow", False)) is not bool
         or not isinstance(goal["taskId"], str) or not goal["taskId"].strip()
         or not isinstance(goal["metric"], str)
         or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,62}", goal["metric"])
@@ -3791,7 +3814,8 @@ def check_outcome(
         or not isinstance(goal["observationFile"], str) or "\0" in goal["observationFile"]
     ):
         raise MonitorError("invalid outcome configuration")
-    if entry.get("state") != "deployed" or not isinstance(entry.get("lastReleaseJob"), dict):
+    if (entry.get("state") != "deployed" or not isinstance(entry.get("lastReleaseJob"), dict)
+            or not isinstance(entry.get("repository"), str) or not entry["repository"]):
         raise MonitorError("outcome check requires a deployed generation with a release job")
     identity = validate_release_job_identity(
         entry["lastReleaseJob"].get("identity"), entry, Path(entry["repository"])
@@ -3813,14 +3837,21 @@ def check_outcome(
     window = (now - started) // timedelta(seconds=seconds)
     receipt = job_dir / "outcome.json"
     contract = hashlib.sha256(json.dumps(goal, sort_keys=True).encode()).hexdigest()
+    previous_window = 0
     if receipt.exists() or receipt.is_symlink():
         previous = load_private_json(receipt, "outcome receipt")
-        if (previous.get("contract") != contract or previous.get("jobId") != identity["jobId"]
-                or type(previous.get("window")) is not int
-                or previous.get("decision") not in {"achieved", "missed", "regressed"}):
+        previous_window = previous.get("window")
+        if (
+            type(previous_window) is not int or not 1 <= previous_window <= window
+            or type(previous.get("regressed")) is not bool
+            or not all(outcome_number(previous.get(key)) for key in ("baseline", "target", "actual"))
+            or previous != outcome_report(
+                identity["jobId"], contract, started, goal, previous_window, previous["actual"]
+            )
+        ):
             raise MonitorError("outcome receipt does not match the protected goal")
         entry["outcome"] = previous
-        if previous["decision"] == "regressed" or window <= previous["window"]:
+        if previous["regressed"] or window == previous_window:
             return
     if window < 1:
         return
@@ -3857,25 +3888,17 @@ def check_outcome(
     if observed > now or (observed - started) // timedelta(seconds=seconds) != observation["window"]:
         raise MonitorError("observation is outside its reporting interval")
     if resuming:
-        if observation["window"] > window:
-            raise MonitorError("pending outcome is ahead of the reporting interval")
+        if not previous_window < observation["window"] <= window:
+            raise MonitorError("pending outcome is outside the unrecorded reporting interval")
+        window = observation["window"]
+    elif (goal.get("allowPreviousWindow") and previous_window < observation["window"] == window - 1):
         window = observation["window"]
     elif observation["window"] != window:
         print(f"pm-agent: {label} awaiting fresh observation for window {window}")
         return
-    baseline, target, actual = goal["baseline"], goal["target"], observation["actual"]
-    direction = 1 if target > baseline else -1
-    achieved = direction * (actual - target) >= 0
-    recurrence = direction * (actual - baseline) <= 0
-    decision = "achieved" if achieved else "regressed" if recurrence else "missed"
-    end = started + timedelta(seconds=window * seconds)
-    report = {
-        "jobId": identity["jobId"], "contract": contract, "window": window, "decision": decision,
-        "metric": goal["metric"], "baseline": baseline, "target": target, "actual": actual,
-        "window_start": (end - timedelta(seconds=seconds)).isoformat(), "window_end": end.isoformat(),
-        "regressed": recurrence,
-    }
-    print(f"pm-agent: {label} outcome {decision} in window {window}")
+    report = outcome_report(identity["jobId"], contract, started, goal, window, observation["actual"])
+    recurrence = report["regressed"]
+    print(f"pm-agent: {label} outcome {report['decision']} in window {window}")
     if resuming and not recurrence:
         raise MonitorError("pending outcome is not a recurrence")
     if recurrence:
@@ -3892,11 +3915,15 @@ def check_outcome(
         if (reason or observed_preset != entry.get("preset") or len(anchors) != 1
                 or anchors[0].get("status") not in complete):
             raise MonitorError("outcome action lacks an authorized integrated source")
-        if read_release_job_result(job_dir, identity) != release:
-            raise MonitorError("release authority changed during outcome check")
+        def verify_release_authority():
+            if read_release_job_result(job_dir, identity) != release:
+                raise MonitorError("release authority changed during outcome check")
+
+        verify_release_authority()
         if not dry_run:
             if not resuming:
                 atomic_private_json(pending, {"contract": contract, "observation": observation})
+                verify_release_authority()
             delivery = "outcome-" + identity["jobId"]
             post_once(
                 goal["taskId"], delivery,
@@ -3904,7 +3931,9 @@ def check_outcome(
                 "Open a fresh investigation and preserve the original integration evidence.\n\n— pm-agent",
                 root=project, env=tracker_env,
             )
-            reopen_feature(project, tracker_env, feature, dry_run=False)
+            verify_release_authority()
+            reopen_feature(project, tracker_env, feature, dry_run=False, outcome_source=goal["taskId"])
+            verify_release_authority()
             if env.get("TRACKER_ADAPTER") == "Markdown":
                 run(
                     [tool_path("STARTUP_FACTORY_TRACKER_OPS", "tracker-ops.sh"),
@@ -3912,6 +3941,7 @@ def check_outcome(
                     cwd=project, env=dict(tracker_env, STARTUP_FACTORY_PM_SUPERVISOR="1"),
                     label="record outcome investigation",
                 )
+                verify_release_authority()
     if not dry_run:
         atomic_private_json(receipt, report)
         if recurrence:

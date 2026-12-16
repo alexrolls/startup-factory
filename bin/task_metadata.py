@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 
 METADATA_RE = re.compile(
@@ -294,12 +295,27 @@ def is_fast_task(task: dict, metadata: dict) -> bool:
     )
 
 
-def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
+def triage_tasks(tasks: list[dict], board: dict | None = None) -> dict[str, dict[str, str]]:
     """Classify a single feature snapshot. Never treat a comment as a fact."""
+    if board is None:
+        path = Path(__file__).resolve().parents[1] / "config/statuses.config.json"
+        board = json.loads(path.read_bytes())
+    kinds = {
+        status["name"]: "terminal" if status.get("terminal") else status.get("kind")
+        for status in board["tasks"]["statuses"]
+    }
     decisions = {}
+    stages = {}
     groups: dict[str, list[str]] = {}
     for task in tasks:
         identity = str(task.get("taskId") or "")
+        try:
+            metadata = parse_task_metadata(task.get("description"))
+        except ValueError:
+            # A malformed declaration must neither win a duplicate group nor
+            # reach the dispatcher's stricter metadata-dependent actions.
+            decisions[identity] = {"decision": "needs-clarification", "reason": "invalid-evidence"}
+            continue
         facts = {}
         invalid = False
         lines = str(task.get("description") or "").splitlines()
@@ -320,10 +336,7 @@ def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
         match_key = facts.get("key")
         duplicate = facts.get("duplicate-of")
         fixed = facts.get("fixed-in")
-        defect = any(
-            match.group(1).lower() == "work-kind" and match.group(2).strip().lower() == "defect"
-            for line in lines if (match := METADATA_RE.match(line))
-        )
+        defect = metadata["workKind"] == "defect"
         if (
             invalid or repro not in {"", "reproduced", "failed", "pending", "passes"}
             or (match_key and not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,95}", match_key))
@@ -345,13 +358,30 @@ def triage_tasks(tasks: list[dict]) -> dict[str, dict[str, str]]:
             decision, reason = "ready", "reproduced" if repro else "no-blocking-evidence"
         decisions[identity] = {"decision": decision, "reason": reason}
         if match_key and decision in {"ready", "already-fixed"}:
+            status = task.get("status")
+            stages[identity] = kinds.get(status) if isinstance(status, str) else "queued"
             groups.setdefault(match_key, []).append(identity)
 
     for identities in groups.values():
-        # Stable under pagination and ordering. A reported fix takes precedence.
-        primary = min(identities, key=lambda i: (decisions[i]["decision"] != "already-fixed", i))
+        # A new report must never strand a claimed task or suppress review.
+        # A closed report alone may indicate a recurrence, not a duplicate.
+        inflight = [i for i in identities if stages[i] in {"working", "review"}]
+        fixed_reports = [
+            i for i in identities
+            if stages[i] != "terminal" and decisions[i]["decision"] == "already-fixed"
+        ]
+        history = [i for i in identities if stages[i] == "terminal"]
+        primary = min(inflight or fixed_reports or history or identities)
         for identity in identities:
-            if identity != primary and decisions[identity]["decision"] == "ready":
+            if (identity == primary or stages[identity] != "queued"
+                    or decisions[identity]["decision"] != "ready"):
+                continue
+            if stages[primary] == "terminal":
+                decisions[identity] = {
+                    "decision": "needs-clarification", "reason": "historical-match",
+                    "relatedTaskId": primary,
+                }
+            else:
                 decisions[identity] = {
                     "decision": "duplicate", "reason": "matching-key", "duplicateOf": primary,
                 }

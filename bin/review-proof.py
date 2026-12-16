@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ from review_evidence import (  # noqa: E402
     proof_lines,
     regression_blob,
     validate_proof,
+    verify_proof_commits,
 )
 
 MAX_TREE = 128 * 1024 * 1024
@@ -158,6 +160,24 @@ def save_private(directory: Path, artifacts: dict[str, bytes], repo: Path) -> No
         os.close(fd)
 
 
+def matches_result(output: bytes, source: bytes, marker: str, opposite: str) -> bool:
+    """Ignore echoed test source in tracebacks, including pytest's '>' line."""
+    want, reject = marker.encode(), opposite.encode()
+    quoted = {
+        line.strip() for line in io.BytesIO(source) if want in line or reject in line
+    }
+    found = False
+    for line in io.BytesIO(output):
+        if want not in line and reject not in line:
+            continue
+        if line.strip().removeprefix(b">").strip() in quoted:
+            continue
+        if reject in line:
+            return False
+        found = True
+    return found
+
+
 def collect(args: argparse.Namespace) -> str:
     if (
         not COMMIT_RE.fullmatch(args.base)
@@ -177,11 +197,16 @@ def collect(args: argparse.Namespace) -> str:
             or not args.success_text
             or not args.failure_text.strip()
             or not args.success_text.strip()
-            or args.failure_text == args.success_text
         ):
             raise EvidenceError(
                 "supply the test path in argv and distinct failure and success text"
             )
+        if (
+            args.failure_text in args.success_text
+            or args.success_text in args.failure_text
+            or any(c in args.failure_text + args.success_text for c in "\n\r")
+        ):
+            raise EvidenceError("result markers must be single-line and cannot overlap")
     elif argv or args.failure_text or args.success_text:
         raise EvidenceError("regression options need --test")
     if args.preview_argv is not None or args.preview_check is not None:
@@ -192,7 +217,7 @@ def collect(args: argparse.Namespace) -> str:
     elif not args.test:
         raise EvidenceError("select at least one check")
     repo = repository_root(args.repo)
-    _git(repo, "merge-base", "--is-ancestor", args.base, args.head)
+    verify_proof_commits(repo, args.base, args.head)
     artifacts = {}
     record = {
         "version": 1,
@@ -204,9 +229,9 @@ def collect(args: argparse.Namespace) -> str:
     if args.test:
         content = regression_blob(repo, args.head, args.test)
         regression = {"test": args.test}
-        for key, commit, expected, marker in (
-            ("before", args.base, 1, args.failure_text),
-            ("after", args.head, 0, args.success_text),
+        for key, commit, expected, marker, opposite in (
+            ("before", args.base, 1, args.failure_text, args.success_text),
+            ("after", args.head, 0, args.success_text, args.failure_text),
         ):
             with tempfile.TemporaryDirectory(prefix="proof-") as directory:
                 cwd = Path(directory) / commit
@@ -219,9 +244,11 @@ def collect(args: argparse.Namespace) -> str:
                 if test.read_bytes() != content:
                     raise EvidenceError("regression test differs from HEAD")
                 result, output = run(argv, cwd, args.timeout)
-                if result["exit"] != expected or marker.encode() not in output:
+                if result["exit"] != expected or not matches_result(
+                    output, content, marker, opposite
+                ):
                     raise EvidenceError(
-                        f"{key} check needs exit {expected} and its expected text"
+                        f"{key} check needs exit {expected} and only its own result marker"
                     )
                 if test.is_symlink() or test.read_bytes() != content:
                     raise EvidenceError("check modified the regression test")

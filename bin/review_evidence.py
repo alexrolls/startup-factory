@@ -278,6 +278,22 @@ def proof_json(record: object) -> str:
     return json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def verify_proof_commits(repo: Path, base: str, head: str) -> None:
+    """Require the actual commit objects even when Git could peel a tag."""
+    if not COMMIT_RE.fullmatch(base) or not COMMIT_RE.fullmatch(head) or base == head:
+        raise EvidenceError("review proof requires two distinct commit IDs")
+    try:
+        types = _git(
+            repo, "cat-file", "--batch-check=%(objecttype)",
+            input_bytes=f"{base}\n{head}\n".encode("ascii"),
+        )
+        if types != b"commit\ncommit\n":
+            raise EvidenceError("review proof requires commit objects")
+        _git(repo, "merge-base", "--is-ancestor", base, head)
+    except DeliveryProfileError as exc:
+        raise EvidenceError("review proof requires a verified base ancestor of HEAD") from exc
+
+
 def regression_blob(repo: Path, head: str, path: str) -> bytes:
     if (
         not isinstance(path, str)
@@ -451,6 +467,7 @@ def validate_proof(task: dict, body: str, repo: Path, base: str, head: str) -> N
         or record["base"] != base or record["head"] != head or base == head
     ):
         raise EvidenceError("review proof must match the exact review base and head")
+    verify_proof_commits(repo, base, head)
     regression, probe = record["regression"], record["preview"]
     if regression is None and (kind == "defect" or probe is None):
         raise EvidenceError("missing regression proof")

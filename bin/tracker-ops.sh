@@ -2641,6 +2641,12 @@ class Markdown:
         return self.comment_exists(task_id, 'Integrated: commit %s.' % commit)
 
     def comment_exists(self, task_id, needle):
+        if needle.startswith('delivery-id: outcome-release-'):
+            return any(
+                comment['body'].startswith('[outcome-regression]')
+                and needle in comment['body'].splitlines()
+                for comment in self.read_task_comments(task_id)['comments']
+            )
         path, num = self.split_task_id(task_id)
         text = self.load(path)
         match = self.section_pattern(num).search(text)
@@ -3005,18 +3011,25 @@ def op_feature_state(args):
             die("[feature] status write did not read back as [%s] (observed: %s) — andon" % (target_name, observed))
     print("%s → [%s]" % (feature_id, target_name))
 
+def require_outcome_source(task_id):
+    status = status_by_name(fresh_task_status(task_id))
+    if not status.get('terminal') or not status.get('requiresCommit'):
+        die("outcome source is no longer integrated")
+
 def op_feature_reopen(args):
-    if len(args) != 2:
-        die("usage: feature-reopen <featureId> <Status>")
+    if len(args) != 2 and not (len(args) == 4 and args[2] == '--outcome-source' and args[3].strip()):
+        die("usage: feature-reopen <featureId> <Status> [--outcome-source <taskId>]")
     if os.environ.get('STARTUP_FACTORY_PM_SUPERVISOR') != '1':
         die("feature-reopen is reserved for the deterministic PM supervisor")
-    feature_id, target_name = args
+    feature_id, target_name = args[:2]
     target = feature_status_by_name(target_name)
     if target.get('terminal') or target.get('kind') not in ('queued', 'working'):
         die("feature-reopen target must be a configured non-terminal queued/working status")
     current_name = backend.current_feature_status(feature_id)
     if current_name is None:
         die("cannot reverse-map the current [feature] status of %s — andon" % feature_id)
+    if len(args) == 4:
+        require_outcome_source(args[3])
     if current_name == target_name:
         print("%s already reopened → [%s]" % (feature_id, target_name))
         return
@@ -3042,21 +3055,43 @@ def op_outcome_followup(args):
     path, number = backend.split_task_id(source)
     if path != feature or not re.fullmatch(r'outcome-release-[0-9a-f]{32}', delivery):
         die("invalid outcome follow-up identity")
-    current = fresh_task_status(source)
-    if not status_by_name(current).get('requiresCommit'):
-        die("outcome source is no longer integrated")
-    if not backend.comment_exists(source, 'delivery-id: ' + delivery):
-        die("outcome notice is missing")
-    if feature_status_by_name(backend.current_feature_status(feature)).get('kind') != 'queued':
-        die("outcome feature is no longer queued")
+    from task_metadata import parse_task_metadata
     text = backend.load(feature)
     marker = 'outcome-investigation: ' + delivery
-    if marker in text.splitlines():
+    title = f"Investigate recurring outcome from [task] {number}"
+
+    def investigation_id():
+        require_outcome_source(source)
+        if not backend.comment_exists(source, 'delivery-id: ' + delivery):
+            die("outcome notice is missing")
+        if feature_status_by_name(backend.current_feature_status(feature)).get('kind') != 'queued':
+            die("outcome feature is no longer queued")
+        # A delivery marker belongs to a distinct task. Check identity before
+        # content so manual edits can never cause a duplicate on replay.
+        matches = []
+        for task in backend.export(feature):
+            count = task['description'].splitlines().count(marker)
+            if task['taskId'] == source or not count:
+                continue
+            try:
+                kind = parse_task_metadata(task['description'])['workKind']
+            except ValueError:
+                die("outcome follow-up has invalid metadata")
+            if (count != 1 or task['title'] != title or kind != 'research'
+                    or task['status'] != initial_status()['name'] or task['assignee']
+                    or task_has_ignored_label(task, ignored_task_labels_from_environment())):
+                die("outcome follow-up has changed; reconcile the existing task")
+            matches.append(task['taskId'])
+        if len(matches) > 1:
+            die("outcome follow-up is ambiguous")
+        return matches[0] if matches else None
+
+    if investigation_id() is not None:
         return
     numbers = re.findall(r'^## (\d+) ', text, re.M)
     next_id = max(int(n) for n in numbers) + 1
     section = (
-        f"## {next_id} Investigate recurring outcome from [task] {number} {tool_value(initial_status())}\n\n"
+        f"## {next_id} {title} {tool_value(initial_status())}\n\n"
         "**Assignee:** —\n\n"
         f"work-kind: research\n{marker}\n"
         "Reproduce the recurrence and propose a fix with a regression test.\n"
@@ -3064,7 +3099,7 @@ def op_outcome_followup(args):
     if backend.load(feature) != text:
         die("feature changed during outcome handoff")
     backend.save(feature, text.rstrip() + '\n\n' + section)
-    if marker not in backend.load(feature).splitlines():
+    if investigation_id() != f"{feature}#{next_id}":
         die("outcome follow-up did not read back")
 
 def op_task_reopen(args):
@@ -3127,6 +3162,8 @@ def op_comment_once(args):
         body += "\n\n" + token
     body = protect_outbound_ticket_text(body, 'comment-body')
     if not backend.comment_exists(task_id, token):
+        if re.fullmatch(r'outcome-release-[0-9a-f]{32}', delivery_id):
+            require_outcome_source(task_id)
         post_comment(task_id, body)
     print("comment delivery %s recorded on %s" % (delivery_id, task_id))
 

@@ -2532,7 +2532,8 @@ def require_triaged_task(payload: dict, task_id: str) -> None:
     tasks = payload.get("tasks") or []
     if not all(isinstance(t, dict) for t in tasks):
         raise SystemExit("runtime-state: malformed triage snapshot")
-    intake = triage_tasks(tasks)
+    board = strict_object(SKILL_DIR / "config/statuses.config.json", "triage status config")
+    intake = triage_tasks(tasks, board)
     if len(intake) != len(tasks) or task_id not in intake:
         raise SystemExit("runtime-state: ambiguous triage snapshot")
     if intake[task_id]["decision"] != "ready":

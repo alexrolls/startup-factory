@@ -229,8 +229,15 @@ class AgentEvalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             suite = Path(folder) / "suite.json"
             run = Path(folder) / "run.json"
-            suite.write_text(json.dumps(self.suite))
             executable = [sys.executable, "-I", "-B", BIN / "agent_evals.py"]
+            suite.write_text('{"cases":[]}')
+            invalid = subprocess.run(
+                [*executable, "check", "--suite", suite], capture_output=True
+            )
+            self.assertEqual(invalid.returncode, 2)
+            self.assertFalse(invalid.stdout)
+            self.assertNotIn(b"Traceback", invalid.stderr)
+            suite.write_text(json.dumps(self.suite))
             result = subprocess.run(
                 [*executable, "check", "--suite", suite],
                 capture_output=True,

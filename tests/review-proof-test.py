@@ -333,6 +333,69 @@ class ReviewProofTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(result.stdout)
 
+    def test_reject_contradictory_regression_logs(self):
+        # A wrapper can echo both configured markers and still exit 1 then 0.
+        for ambiguous in (1, 2):
+            command = (
+                "import notify; "
+                "print('delivered twice' if notify.messages == 2 else 'one message'); "
+                f"print('delivered twice / one message' if notify.messages == {ambiguous} else ''); "
+                "raise SystemExit(int(notify.messages != 1))"
+            )
+            result = self.collect(
+                *self.test_args[:7], sys.executable, "-c", command, "test_notify.py"
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+
+    def test_traceback_quoting_the_test_is_not_a_failure_marker(self):
+        (self.repo / "notify.py").write_text("messages = 1\n")
+        test = self.repo / "test_notify.py"
+        line = "assert notify.deliver_once() == 1, 'delivered twice'"
+        test.write_text(f"import notify\ndef test_notify():\n    {line}\n")
+        self.head = self.commit()
+        command = (
+            "import notify; "
+            f"print({('>       ' + line + chr(10) + 'E       AttributeError: deliver_once')!r} "
+            "if notify.messages == 2 else 'one message'); "
+            "raise SystemExit(int(notify.messages != 1))"
+        )
+        result = self.collect(
+            *self.test_args[:7],
+            sys.executable,
+            "-c",
+            command,
+            "test_notify.py::test_notify",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+
+    def test_markers_cannot_contain_one_another(self):
+        result = self.collect(*self.test_args[:5], "twice", *self.test_args[6:])
+        self.assertIn("overlap", result.stderr)
+        self.assertFalse(result.stdout)
+
+    def test_require_actual_commit_ids_even_for_preview(self):
+        proof = self.collect(*self.preview)
+        original_record = json.loads(proof.stdout.split("Review-Proof: ")[1])
+        for attr in ("base", "head"):
+            original = getattr(self, attr)
+            self.git("tag", "-a", attr, "-m", "annotated snapshot", original)
+            setattr(self, attr, self.git("rev-parse", "refs/tags/" + attr))
+            result = self.collect(*self.preview)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+            changed = {**original_record, attr: getattr(self, attr)}
+            self.assertNotEqual(
+                self.bind(proof_lines(changed), "preview-check: inbox"), 0
+            )
+            setattr(self, attr, original)
+        self.base, self.head = self.head, self.base
+        reversed_pair = dict(original_record, head=self.head, base=self.base)
+        self.assertNotEqual(
+            self.bind(proof_lines(reversed_pair), "preview-check: inbox"), 0
+        )
+
     def test_symlink_in_snapshot_cannot_redirect_overlay(self):
         (self.repo / "link").symlink_to(self.root)
         self.head = self.commit()
