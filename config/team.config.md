@@ -52,7 +52,7 @@ classifies a runtime — and normalizes exactly one `KEY=value` line per key:
 operator can confirm what a template normalizes to without starting an agent.
 `bin/setup-machine.sh` can resolve supported bare CLI executables to absolute
 paths on a new machine, leaving the prompt and flags unchanged. It also records
-`CLAUDE_CLI_PATH` / `CODEX_CLI_PATH` for `launch-team.sh login`; those optional
+`CLAUDE_CLI_PATH` / `CODEX_CLI_PATH` / `VIBE_CLI_PATH` for `launch-team.sh login`; those optional
 keys select only the login executable, not any role command. For npm CLIs,
 setup may also record `CLAUDE_CLI_INTERPRETER_PATH` /
 `CODEX_CLI_INTERPRETER_PATH` to start them with a validated Node interpreter.
@@ -127,6 +127,17 @@ model, and grant the role's tools scoped permissions in
 Use canonical paths for task packets, reports, and heartbeats outside the
 task worktree. [Google's CLI permission rules](https://antigravity.google/docs/permissions)
 
+### Mistral and Gemma 4 via Vibe
+
+Use `vibe --model sf-mistral --prompt-file '{prompt_file}' --output text --auto-approve`
+for a hosted Mistral role, or choose `sf-gemma4` for a served Gemma 4 model.
+The model aliases, endpoints and context limits live in the dedicated agent
+home's `.vibe/config.toml`; credentials stay in Vibe's credential storage.
+See the [setup guide](../reference/mistral-gemma.md) and
+[example presets](vibe.config.example.toml). Native/protected-runner only;
+enrolled Docker model custody remains OpenAI-only. Review headless tool
+permissions and executor isolation before enabling unattended tool execution.
+
 ## Coordination
 
 ```
@@ -147,6 +158,7 @@ AGENT_SANDBOX_HOME=null          # Optional absolute mode-0700 directory outside
 CLAUDE_CLI_PATH=null             # Optional absolute login executable; discovered by setup-machine.sh.
 CODEX_CLI_PATH=null              # Optional absolute login executable; discovered by setup-machine.sh.
 AGY_CLI_PATH=null                # Optional absolute Antigravity login executable; discovered by setup-machine.sh.
+VIBE_CLI_PATH=null               # Optional absolute Mistral Vibe setup executable; discovered by setup-machine.sh.
 DOCTOR_TIMEOUT_SECONDS=60        # Per distinct configured command. team/gate-team runs one
                                  # non-mutating prompt/auth round trip before launching any role.
 POLL_INTERVAL_SECONDS=120        # Fallback only; local runtime events wake dispatch within ~1s

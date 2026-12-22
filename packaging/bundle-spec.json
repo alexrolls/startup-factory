@@ -282,7 +282,10 @@
     "tests/fixtures/sandbox/sbx-v0.54.0-policy-locked.json",
     "tests/fixtures/sandbox/sbx-v0.54.0-policy-staged.json",
     "tests/sandbox-completion-test.py",
-    "tests/sandbox-dispatch-test.py"
+    "tests/sandbox-dispatch-test.py",
+    "config/vibe.config.example.toml",
+    "reference/mistral-gemma.md",
+    "tests/vibe-runtime-test.py"
   ],
   "preservationPolicy": {
     "version": 1,

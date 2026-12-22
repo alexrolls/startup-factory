@@ -1,0 +1,49 @@
+# Mistral Vibe 3.2.8 configuration example; not loaded by Factory automatically.
+# Merge into AGENT_SANDBOX_HOME/.vibe/config.toml. Never put secrets here.
+# Replace model names, URL and context lengths with your deployment's values.
+# sf-gemma4 is the default so a local setup does not select hosted inference.
+active_model = "sf-gemma4"
+default_agent = "default"
+enable_telemetry = false
+enable_update_checks = false
+enable_mcp = false
+enable_connectors = false
+enable_subagents = false
+
+# Background model requests follow the explicitly selected model/provider.
+[utility_models]
+title = "active"
+smart_approve = "active"
+
+[session_logging]
+generate_titles = false
+
+[[providers]]
+name = "sf-mistral-api"
+api_base = "https://api.mistral.ai/v1"
+api_key_env_var = "MISTRAL_API_KEY"
+api_style = "openai"
+backend = "mistral"
+
+[[models]]
+name = "mistral-large-4-0"
+provider = "sf-mistral-api"
+alias = "sf-mistral"
+# Example only: choose a currently available tool-capable Mistral model for
+# your account and its actual context limit before using this alias.
+max_context_length = 32768
+
+[[providers]]
+name = "sf-gemma4-server"
+api_base = "http://127.0.0.1:8000/v1"
+api_style = "openai"
+backend = "generic"
+# For an authenticated server add api_key_env_var = "GEMMA_API_KEY" and store
+# that key in the dedicated agent home's .vibe/.env, never the team config.
+
+[[models]]
+name = "google/gemma-4-31B-it"
+provider = "sf-gemma4-server"
+alias = "sf-gemma4"
+# Must match the context budget your inference server actually accepts.
+max_context_length = 32768

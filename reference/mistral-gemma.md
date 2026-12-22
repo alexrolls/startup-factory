@@ -1,0 +1,127 @@
+# Mistral and Gemma 4 through Vibe
+
+Startup Factory runs Mistral models and self-hosted Gemma 4 using the
+[Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/install-setup) coding CLI.
+Vibe supplies file, shell and tool execution; Factory supplies the team roles,
+review rules and task lifecycle. This integration uses existing command templates
+and the native/protected-runner execution path.
+
+## Install and configure
+
+Install a reviewed Vibe release; these examples target **mistral-vibe 3.2.8**.
+The command flags and configuration were checked against its tagged source.
+Live provider compatibility still requires the acceptance checks below.
+
+```bash
+uv tool install 'mistral-vibe==3.2.8'
+uvx startup-factory@latest install --agent mistral-vibe
+```
+
+`--agent vibe` is an alias for `mistral-vibe`. Both install the complete skill
+at `.agents/skills/startup-factory/`, which Vibe can discover in a trusted
+project. The alias selects the installation path, not an inference model.
+For a source checkout, use its own `bin/`, `config/` and `reference/` paths.
+
+In the installed `config/team.config.md`, set `TEAM_DEFAULT_CMD` to:
+
+```text
+TEAM_DEFAULT_CMD="vibe --model sf-mistral --prompt-file '{prompt_file}' --output text --auto-approve"
+```
+
+Remove any existing role-specific commands you want to inherit that default,
+or set those roles to their intended CLI. Explicit role commands take precedence.
+Run machine setup to resolve `vibe` and record its validated `VIBE_CLI_PATH`:
+
+```bash
+bash .agents/skills/startup-factory/bin/setup-machine.sh --skip-doctor
+bash .agents/skills/startup-factory/bin/launch-team.sh config-value AGENT_SANDBOX_HOME
+```
+
+Merge the nonsecret [example presets](../config/vibe.config.example.toml) into
+`<AGENT_SANDBOX_HOME>/.vibe/config.toml`. Provision the `.vibe` directory with
+mode `0700`. Set the exact hosted model ID, served Gemma 4 ID, endpoint and
+context limits for your deployment. `sf-mistral` and `sf-gemma4` are local aliases;
+models available to your account/server may differ from the examples.
+
+For hosted Mistral, run:
+
+```bash
+bash .agents/skills/startup-factory/bin/launch-team.sh login vibe
+```
+
+This invokes `vibe --setup` under the same dedicated HOME as tasks and doctor.
+Choose **Use an API key** for unattended runs; interactive browser sign-in alone
+does not establish programmatic API-key authentication. Vibe supports a private
+`<AGENT_SANDBOX_HOME>/.vibe/.env` credential file (mode `0600`) when needed.
+The file contains `MISTRAL_API_KEY` and any separately configured server key.
+Keep credentials out of prompts, team commands, repository files and
+`AGENT_ENV_ALLOWLIST`. An ordinary-home Vibe login uses different state.
+Factory does not share the macOS account keychain for Vibe setup.
+
+## Use Gemma 4 or mix models by role
+
+Serve an instruct Gemma 4 model using a compatible inference server. Match
+`name` in the preset to the exact served ID, such as
+`google/gemma-4-31B-it`; a server-specific alias is also valid. Consult
+[Google's vLLM guide](https://gemma.ai/deployment/vllm/) and
+[Gemma 4 tool calling](https://gemma.ai/get-started/capabilities/function-calling/)
+for the model and serving stack. Factory does not install weights or host the server.
+
+The endpoint must support OpenAI-compatible chat completions, system messages,
+streaming usage reporting and tool-call/tool-result round trips. Enable the
+Gemma 4 chat template and tool parser appropriate to your server version.
+Plain-text completions alone do not provide an agent. Set `max_context_length`
+to the server's actual limit so Vibe can compact before requests exceed it.
+Use a private endpoint reachable from the executor; loopback refers to that
+executor's machine. Configure a separate server credential if required.
+
+Set a role or task profile to the Gemma alias:
+
+```text
+BACKEND_CMD="vibe --model sf-gemma4 --prompt-file '{prompt_file}' --output text --auto-approve"
+TASK_FAST_CMD="vibe --model sf-gemma4 --prompt-file '{prompt_file}' --output text --auto-approve"
+```
+
+`--prompt-file` passes the composed assignment without command-line size limits
+and preserves file bytes, including trailing newlines. Keep its placeholder
+quoted for paths containing spaces. Vibe remains the non-Claude runtime family,
+so the default planning provider is native. Existing Claude/Codex/Gemini role
+commands can be mixed with Vibe independently.
+
+Headless Vibe denies tools requiring an unanswered approval. `--auto-approve`
+is an explicit choice for a suitably isolated executor; alternatively configure
+reviewed tool permissions. It supplies no OS isolation or Factory gate authority.
+Factory does not add `--trust`: that flag trusts repository configuration,
+hooks and plugins. Provision trust only after reviewing those files. The
+example disables telemetry, update checks, MCP, connectors and nested Vibe
+subagents, and keeps utility-model calls on the selected model. Review the
+executor's complete configuration and network policy before claiming offline operation.
+
+Enrolled Docker Sandboxes currently support OpenAI-only model credential custody.
+Recognized Vibe entrypoints are rejected there; use a native/protected runner for these presets.
+The new integration does not enroll providers or widen Docker network policy.
+
+## Verify the selected configuration
+
+After selecting the roster and every task override, run:
+
+```bash
+bash .agents/skills/startup-factory/bin/launch-team.sh doctor
+```
+
+Doctor sends a non-mutating challenge to each distinct command under the real
+agent environment. It requires the exact token and exit zero. Missing keys,
+unavailable aliases, server failures, extra output and timeouts fail visibly.
+Vibe nonzero exits, including unfinished runs, remain failures.
+
+Before relying on either model for delivery, run a disposable assignment which
+reads a fixture, edits a file and executes its test. Record Vibe version, exact
+model ID, server version, configured context, redacted final output, exit code,
+tool results and resulting diff. A doctor pass proves startup/authentication;
+it does not prove coding quality or tool compatibility. Offline regression
+fixtures prove Factory wiring, not a live Mistral or Gemma 4 qualification.
+
+Upstream references: [programmatic mode (3.2.8)](https://github.com/mistralai/mistral-vibe/blob/v3.2.8/docs/programmatic-mode.md),
+[credentials](https://docs.mistral.ai/vibe/code/cli/api-keys-profiles),
+[local endpoints](https://docs.mistral.ai/vibe/code/cli/offline-models), and
+[configuration](https://docs.mistral.ai/vibe/code/cli/configuration-reference).

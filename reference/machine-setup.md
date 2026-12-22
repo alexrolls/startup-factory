@@ -28,7 +28,7 @@ creates the configured `MARKDOWN_ROOT` for the Markdown adapter. Supported
 bare CLI executables in role commands are resolved to absolute installed paths;
 prompt templates and CLI flags are preserved. This avoids editing each role by
 hand when Homebrew's bin directory is excluded from the protected runtime PATH.
-The discovered Claude and Codex paths also supply the login command.
+The discovered Claude, Codex, Antigravity and Vibe paths also supply the login command.
 For npm CLIs with an `env node` shebang, setup also pins a validated Node
 interpreter so the CLI can start under the sanitized runtime PATH.
 
@@ -53,6 +53,16 @@ before committing an installed skill directory. Existing config-preserving
 updates retain them. Configure the required team roster, validation commands,
 and production isolation separately using the
 [governed quickstart](quickstart.md).
+
+## Mistral Vibe and Gemma 4
+
+Set a role command to `vibe --model <alias> --prompt-file '{prompt_file}' --output text --auto-approve`
+before running setup. It pins `VIBE_CLI_PATH`; `launch-team.sh login vibe`
+then runs `vibe --setup` under the dedicated HOME. Use API-key authentication
+for unattended hosted Mistral runs, or configure a served Gemma 4 endpoint
+in that home's `.vibe/config.toml`. Ambient `VIBE_HOME` is not inherited.
+See [Mistral and Gemma 4](mistral-gemma.md) for aliases, private credentials,
+permissions, endpoint requirements and live acceptance checks.
 
 ## macOS Claude login and the keychain
 
