@@ -11,6 +11,10 @@ and the native/protected-runner execution path.
 Install a reviewed Vibe release; these examples target **mistral-vibe 3.2.8**.
 The command flags and configuration were checked against its tagged source.
 Live provider compatibility still requires the acceptance checks below.
+Factory fixes `VIBE_TEST_DISABLE_KEYRING=1` in its sanitized native environment.
+This version-specific upstream switch disables Vibe's OS credential-store
+reads and writes, including macOS direct keychain access; requalify it before
+upgrading Vibe. A separate HOME by itself does not isolate an OS keyring.
 
 ```bash
 uv tool install 'mistral-vibe==3.2.8'
@@ -51,12 +55,15 @@ bash .agents/skills/startup-factory/bin/launch-team.sh login vibe
 
 This invokes `vibe --setup` under the same dedicated HOME as tasks and doctor.
 Choose **Use an API key** for unattended runs; interactive browser sign-in alone
-does not establish programmatic API-key authentication. Vibe supports a private
-`<AGENT_SANDBOX_HOME>/.vibe/.env` credential file (mode `0600`) when needed.
+does not establish programmatic API-key authentication. With the keyring disabled, Vibe saves API keys in the private
+`<AGENT_SANDBOX_HOME>/.vibe/.env` credential file (mode `0600`).
 The file contains `MISTRAL_API_KEY` and any separately configured server key.
 Keep credentials out of prompts, team commands, repository files and
-`AGENT_ENV_ALLOWLIST`. An ordinary-home Vibe login uses different state.
-Factory does not share the macOS account keychain for Vibe setup.
+`AGENT_ENV_ALLOWLIST`. Factory does not use keys from an ordinary-home Vibe login or the OS keyring
+under this pinned configuration. Neither `VIBE_HOME` nor
+`VIBE_TEST_DISABLE_KEYRING` may be inherited through the environment allowlist.
+The fixed switch is CLI behavior, not an OS access-control boundary: enforced
+isolation still requires the protected runner.
 
 ## Use Gemma 4 or mix models by role
 
@@ -123,5 +130,6 @@ fixtures prove Factory wiring, not a live Mistral or Gemma 4 qualification.
 
 Upstream references: [programmatic mode (3.2.8)](https://github.com/mistralai/mistral-vibe/blob/v3.2.8/docs/programmatic-mode.md),
 [credentials](https://docs.mistral.ai/vibe/code/cli/api-keys-profiles),
+[pinned keyring behavior](https://github.com/mistralai/mistral-vibe/blob/v3.2.8/vibe/utils/keyring.py),
 [local endpoints](https://docs.mistral.ai/vibe/code/cli/offline-models), and
 [configuration](https://docs.mistral.ai/vibe/code/cli/configuration-reference).

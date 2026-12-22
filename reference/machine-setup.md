@@ -60,7 +60,10 @@ Set a role command to `vibe --model <alias> --prompt-file '{prompt_file}' --outp
 before running setup. It pins `VIBE_CLI_PATH`; `launch-team.sh login vibe`
 then runs `vibe --setup` under the dedicated HOME. Use API-key authentication
 for unattended hosted Mistral runs, or configure a served Gemma 4 endpoint
-in that home's `.vibe/config.toml`. Ambient `VIBE_HOME` is not inherited.
+in that home's `.vibe/config.toml`. Ambient `VIBE_HOME` is not inherited. Factory fixes Vibe 3.2.8's
+`VIBE_TEST_DISABLE_KEYRING=1` switch so login and agent runs use the private
+`.vibe/.env` file rather than the shared OS keyring. Requalify that switch
+before upgrading Vibe.
 See [Mistral and Gemma 4](mistral-gemma.md) for aliases, private credentials,
 permissions, endpoint requirements and live acceptance checks.
 

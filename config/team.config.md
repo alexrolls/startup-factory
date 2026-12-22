@@ -132,7 +132,8 @@ task worktree. [Google's CLI permission rules](https://antigravity.google/docs/p
 Use `vibe --model sf-mistral --prompt-file '{prompt_file}' --output text --auto-approve`
 for a hosted Mistral role, or choose `sf-gemma4` for a served Gemma 4 model.
 The model aliases, endpoints and context limits live in the dedicated agent
-home's `.vibe/config.toml`; credentials stay in Vibe's credential storage.
+home's `.vibe/config.toml`; credentials use its private `.vibe/.env` file.
+Factory fixes Vibe 3.2.8's keyring-disable switch; requalify before CLI upgrades.
 See the [setup guide](../reference/mistral-gemma.md) and
 [example presets](vibe.config.example.toml). Native/protected-runner only;
 enrolled Docker model custody remains OpenAI-only. Review headless tool
@@ -145,7 +146,8 @@ TEAMWORK_ROOT=.teamwork          # Team workspace root (repo-relative). Add to .
 AGENT_ENV_ALLOWLIST="PATH TMPDIR LANG LC_ALL TERM NO_COLOR"
                                  # Complete environment inherited by LLM processes. The launcher
                                  # starts them with env -i, then adds only these non-secret names
-                                 # plus fixed STARTUP_FACTORY_* role metadata and the hardening
+                                 # plus fixed STARTUP_FACTORY_* role metadata, VIBE_TEST_DISABLE_KEYRING=1
+                                 # (Vibe 3.2.8 file credentials), and the hardening
                                  # value AWS_EC2_METADATA_DISABLED=true. With a dedicated HOME,
                                  # USER/LOGNAME come from the OS executor account. PATH is required.
 AGENT_SANDBOX_HOME=null          # Optional absolute mode-0700 directory outside the repository
