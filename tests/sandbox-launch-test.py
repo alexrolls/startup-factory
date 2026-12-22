@@ -34,6 +34,15 @@ class SandboxLaunchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only OpenAI model credentials"):
             launch.guest_template(config, "backend")
 
+    def test_vibe_templates_require_native_or_protected_runner(self):
+        for prefix in ("vibe", "'/opt/Vibe CLI/vibe'", "env -i /opt/vibe", "/usr/bin/python3 /opt/vibe"):
+            with self.subTest(prefix=prefix):
+                config = parse_config_bytes(("SANDBOX_BACKEND_CMD=" + json.dumps(prefix + " --model sf-gemma4 --prompt-file '{prompt_file}' --output text --auto-approve") + "\n").encode())
+                with self.assertRaisesRegex(ValueError, "Vibe requires a native or protected runner"):
+                    launch.guest_template(config, "backend")
+        config = parse_config_bytes(b'SANDBOX_DEFAULT_CMD="echo vibe {prompt_file}"\n')
+        self.assertEqual(launch.guest_template(config, "qa"), "echo vibe {prompt_file}")
+
     def test_finite_prompt_uses_private_repository_and_scoped_guest_broker(self):
         prompt = launch.guest_prompt("backend", "", "team", "feature", "T-1", 1, "task").decode()
         self.assertIn("/workspace/project", prompt)

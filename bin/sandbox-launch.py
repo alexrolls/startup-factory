@@ -26,6 +26,33 @@ from sandbox_client import prepare_request
 from sandbox_source import build_source_package
 
 
+def uses_vibe(command: str) -> bool:
+    """Recognize direct Vibe entrypoints without executing shell templates."""
+    tokens = shlex.split(command)
+    index = 0
+    assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*\Z")
+    while index < len(tokens) and assignment.fullmatch(tokens[index]):
+        index += 1
+    if index < len(tokens) and Path(tokens[index]).name == "env":
+        index += 1
+        while index < len(tokens):
+            token = tokens[index]
+            if token == "--":
+                index += 1
+                break
+            if token in {"-u", "--unset", "-C", "--chdir"}:
+                index += 2
+            elif token.startswith("-") or assignment.fullmatch(token):
+                index += 1
+            else:
+                break
+    while index < len(tokens) and Path(tokens[index]).name in {"command", "exec", "nohup"}:
+        index += 1
+    if index < len(tokens) and re.fullmatch(r"python(?:[23](?:\.\d+)?)?", Path(tokens[index]).name):
+        index += 1
+    return index < len(tokens) and Path(tokens[index]).name == "vibe"
+
+
 def guest_template(config, role: str, *, profile: str | None = None) -> str:
     keys = []
     if profile:
@@ -38,6 +65,8 @@ def guest_template(config, role: str, *, profile: str | None = None) -> str:
                 raise ValueError("sandbox command must consume {prompt_file}")
             if swarm_command(value) is not None:
                 raise ValueError("Gemini Swarm requires a native runner; enrolled Docker Sandboxes support only OpenAI model credentials")
+            if uses_vibe(value):
+                raise ValueError("Vibe requires a native or protected runner; enrolled Docker Sandboxes support only OpenAI model credentials")
             return value
     raise ValueError("configure an explicit Linux SANDBOX_DEFAULT_CMD or SANDBOX_<ROLE>_CMD")
 

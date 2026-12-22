@@ -31,7 +31,7 @@ from .readiness import MODES, diagnose, initialize
 from .sandbox_qualification import QualificationReport, qualify
 
 
-AGENTS = ("codex", "aider", "claude", "claude-code", "deepseek-harness")
+AGENTS = ("codex", "aider", "claude", "claude-code", "deepseek-harness", "mistral-vibe", "vibe")
 
 
 def _target_arguments(parser: argparse.ArgumentParser) -> None:

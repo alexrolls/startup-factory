@@ -42,7 +42,8 @@ class MachineLoginTest(unittest.TestCase):
             ["/bin/bash", "--noprofile", "--norc", "-s"],
             input="set -euo pipefail\n" + definitions + "\n" + body,
             env={"PATH": "/usr/bin:/bin", "HOME": str(self.account), "USER": "untrusted-user",
-                 "ANTHROPIC_API_KEY": "secret-must-not-pass", "OPENAI_API_KEY": "also-secret"},
+                 "ANTHROPIC_API_KEY": "secret-must-not-pass", "OPENAI_API_KEY": "also-secret",
+                 "MISTRAL_API_KEY": "vibe-fixture-credential", "VIBE_HOME": str(self.account / ".vibe")},
             text=True, capture_output=True, check=False,
         )
 
@@ -81,6 +82,14 @@ class MachineLoginTest(unittest.TestCase):
         with self.assertRaisesRegex(LOGIN.MachineSetupError, "real directory"):
             LOGIN.prepare_macos_keychains(self.agent, self.account, True)
 
+    def test_vibe_login_preparation_on_macos_needs_no_shared_keychain(self) -> None:
+        argv = ["machine-login.py", "--home", str(self.agent), "--cli", "vibe", "--executable", "/usr/bin/true"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "platform", "darwin"), \
+             mock.patch.object(LOGIN, "prepare_macos_keychains") as keychains:
+            LOGIN.main()
+        keychains.assert_not_called()
+        self.assertFalse((self.agent / "Library").exists())
+
     def test_sandbox_environment_pins_home_and_account_identity_and_strips_secrets(self) -> None:
         environment = "prepare_agent_env() {" + SOURCE.split("prepare_agent_env() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
         definitions = environment + f"""
@@ -99,8 +108,10 @@ AGENT_SANDBOX_HOME_PATH={shlex.quote(str(self.agent))}
         self.assertEqual(environment["LOGNAME"], environment["USER"])
         self.assertNotIn("ANTHROPIC_API_KEY", environment)
         self.assertNotIn("OPENAI_API_KEY", environment)
+        self.assertNotIn("MISTRAL_API_KEY", environment)
+        self.assertNotIn("VIBE_HOME", environment)
 
-    def login_harness(self, cli: str, enforced: bool) -> subprocess.CompletedProcess[str]:
+    def login_harness(self, cli: str, enforced: bool, backend: str = "") -> subprocess.CompletedProcess[str]:
         # Exercise the production shell function with a fixed fixture CLI; the
         # independent shared CLI-validator tests cover executable trust.
         executable = self.fixture / "fixture-cli"
@@ -117,8 +128,9 @@ REPO_ROOT={shlex.quote(str(self.fixture))}
 SKILL_DIR={shlex.quote(str(ROOT))}
 read_key() {{
   case "$1" in
-    CLAUDE_CLI_PATH|CODEX_CLI_PATH) printf '%s' {shlex.quote(str(executable))} ;;
+    CLAUDE_CLI_PATH|CODEX_CLI_PATH|VIBE_CLI_PATH) printf '%s' {shlex.quote(str(executable))} ;;
     AGENT_SANDBOX_ENFORCED) printf '%s' {'true' if enforced else 'false'} ;;
+    AGENT_EXECUTION_BACKEND) printf '%s' {shlex.quote(backend)} ;;
   esac
 }}
 python3() {{ printf '%s\\n' {shlex.quote(str(executable))}; }}
@@ -129,7 +141,7 @@ die() {{ printf '%s\\n' "$*" >&2; exit 1; }}
         return self.shell("login " + cli, definitions=definitions)
 
     def test_login_uses_fixed_provider_argv_and_sanitized_environment(self) -> None:
-        for cli, expected in (("claude", "auth\nlogin\n"), ("codex", "login\n")):
+        for cli, expected in (("claude", "auth\nlogin\n"), ("codex", "login\n"), ("vibe", "--setup\n")):
             with self.subTest(cli=cli):
                 result = self.login_harness(cli, False)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -137,12 +149,20 @@ die() {{ printf '%s\\n' "$*" >&2; exit 1; }}
                 self.assertIn("HOME=" + str(self.agent), result.stdout)
                 self.assertNotIn("secret-must-not-pass", result.stdout)
                 self.assertNotIn("OPENAI_API_KEY", result.stdout)
+                self.assertNotIn("MISTRAL_API_KEY", result.stdout)
+                self.assertNotIn("VIBE_HOME", result.stdout)
 
     def test_login_uses_configured_runner_without_a_shell_command(self) -> None:
         result = self.login_harness("codex", True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"runner:--workdir:{self.fixture}:--\nlogin\n", result.stdout)
         self.assertNotIn("bash -c", result.stdout)
+
+    def test_vibe_login_rejects_docker_before_running_the_cli(self) -> None:
+        result = self.login_harness("vibe", True, "docker-sandboxes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host CLI/keychain login is not a Docker job", result.stderr)
+        self.assertNotIn("Signing in", result.stdout)
 
     def test_login_prepends_a_pinned_interpreter_as_an_argv_element(self) -> None:
         interpreter = self.fixture / "node interpreter"
@@ -310,6 +330,80 @@ esac
             result = json.loads((project / ".teamwork/doctor-check/preflight/doctor-result.json").read_text())
             self.assertEqual(result["status"], "passed")
             self.assertEqual(result["verifiedCommands"], 1)
+            self.assertEqual(list(operator.iterdir()), [])
+
+    def test_vibe_setup_login_and_doctor_use_private_dotenv_without_account_keychains(self) -> None:
+        # A local executable fixture verifies orchestration only. It makes no
+        # model call and supplies no evidence about Vibe's actual inference.
+        with tempfile.TemporaryDirectory(prefix=".", dir=ROOT) as directory:
+            base = Path(directory).resolve()
+            project, skill, binaries, operator = (base / name for name in ("p", "skill", "cli bin", "operator"))
+            for path in (project, skill, binaries, operator):
+                path.mkdir(mode=0o700)
+            for name in ("bin", "src", "config", "teams", "roles", "reference"):
+                shutil.copytree(ROOT / name, skill / name)
+            shutil.copy2(ROOT / "tests/fixtures/statuses.default-profile.json", skill / "config/statuses.config.json")
+            config = skill / "config/team.config.md"
+            config.write_text(
+                'AGENT_ENV_ALLOWLIST="PATH LANG LC_ALL TERM"\nAGENT_SANDBOX_HOME=null\n'
+                'AGENT_SANDBOX_ENFORCED=false\nBROKER_LIFECYCLE_ROOT=null\nTRACKER_WRITERS=broker\n'
+                'TEAMWORK_ROOT=".teamwork spaces"\n'
+                'TEAM_DEFAULT_CMD="vibe --model sf-mistral --prompt-file \'{prompt_file}\' --output text --auto-approve"\n'
+                'TASK_STRONG_CMD="vibe --model sf-gemma4 --prompt-file \'{prompt_file}\' --output text --auto-approve"\n'
+            )
+            (skill / "config/project-management.config.md").write_text("PRODUCT_MANAGEMENT_TOOL=Markdown\nMARKDOWN_ROOT=.workspace/task-manager\n")
+            vibe = binaries / "vibe"
+            vibe.write_text("#!" + sys.executable + "\n" + '''import os, pathlib, sys
+home = pathlib.Path(os.environ["HOME"])
+assert not any(name in os.environ for name in ("VIBE_HOME", "MISTRAL_API_KEY", "OPENAI_API_KEY"))
+assert not (home / "Library/Keychains").exists()
+state = home / ".vibe"
+credential = state / ".env"
+args = sys.argv[1:]
+if args == ["--setup"]:
+    state.mkdir(mode=0o700, exist_ok=True)
+    credential.write_text("fixture-login-complete\\n")
+    credential.chmod(0o600)
+    raise SystemExit(0)
+assert len(args) == 7 and args[0] == "--model" and args[2] == "--prompt-file", args
+assert args[1] in ("sf-mistral", "sf-gemma4") and args[4:] == ["--output", "text", "--auto-approve"], args
+if not credential.is_file():
+    print("MISTRAL_API_KEY is not set", file=sys.stderr)
+    raise SystemExit(4)
+print(pathlib.Path(args[3]).read_text().splitlines()[-1])
+''')
+            vibe.chmod(0o700)
+            subprocess.run(["git", "init", "-q", str(project)], check=True)
+            environment = {"PATH": str(binaries) + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
+                           "HOME": str(operator), "VIBE_HOME": str(operator / ".vibe"),
+                           "MISTRAL_API_KEY": "ambient-fixture-credential", "OPENAI_API_KEY": "other-fixture-credential"}
+
+            def run(script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(["bash", str(skill / "bin" / script), *arguments], cwd=project,
+                                      env=environment, text=True, capture_output=True, timeout=60)
+
+            setup = run("setup-machine.sh", "--skip-doctor", "--state-root", str(base / "s"))
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            before, inode = config.read_bytes(), config.stat().st_ino
+            rerun = run("setup-machine.sh", "--skip-doctor", "--state-root", str(base / "s"))
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertEqual((config.read_bytes(), config.stat().st_ino), (before, inode))
+            values = parse_config_bytes(before)
+            agent = Path(value_for(values, "AGENT_SANDBOX_HOME"))
+            self.assertEqual(value_for(values, "VIBE_CLI_PATH"), str(vibe))
+            failed = run("launch-team.sh", "doctor")
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("login vibe", failed.stderr)
+            login = run("launch-team.sh", "login", "vibe")
+            self.assertEqual(login.returncode, 0, login.stderr)
+            self.assertEqual((agent / ".vibe").stat().st_mode & 0o777, 0o700)
+            self.assertEqual((agent / ".vibe/.env").stat().st_mode & 0o777, 0o600)
+            doctor = run("launch-team.sh", "doctor")
+            self.assertEqual(doctor.returncode, 0, doctor.stderr)
+            report = json.loads((project / ".teamwork spaces/doctor-check/preflight/doctor-result.json").read_text())
+            self.assertEqual(report["status"], "passed")
+            self.assertEqual(report["verifiedCommands"], 2)
+            self.assertFalse((agent / "Library").exists())
             self.assertEqual(list(operator.iterdir()), [])
 
 

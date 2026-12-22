@@ -246,6 +246,23 @@ class CliInstallerTest(unittest.TestCase):
         )
         self.assertEqual((code, error), (0, ""), output + error)
 
+    def test_vibe_aliases_share_installation_and_unambiguous_autodiscovery(self) -> None:
+        target = self.install(agent="mistral-vibe")
+        self.assertEqual(target, self.project / ".agents/skills/startup-factory")
+        for agent in ("vibe", "mistral-vibe"):
+            code, output, error = run_cli(
+                "verify", "--agent", agent, "--project", str(self.project), "--json",
+            )
+            self.assertEqual((code, error), (0, ""), output + error)
+            self.assertEqual(json.loads(output)["target"], str(target.resolve()))
+        code, output, error = run_cli("verify", "--project", str(self.project), "--json")
+        self.assertEqual((code, error), (0, ""), output + error)
+        self.assertEqual(json.loads(output)["target"], str(target.resolve()))
+        self.install(agent="claude")
+        code, _, error = run_cli("verify", "--project", str(self.project), "--json")
+        self.assertEqual(code, 1)
+        self.assertIn("multiple Startup Factory installations", error)
+
     def test_update_preserves_config_and_custom_extensions(self) -> None:
         target = self.install()
         for relative in CONFIG_PATHS:
