@@ -34,6 +34,23 @@ alias = "sf-mistral"
 max_context_length = 32768
 
 [[providers]]
+name = "sf-mistral-local-server"
+api_base = "http://127.0.0.1:8080/v1"
+api_style = "openai"
+backend = "generic"
+# For an authenticated server, uncomment this name and provision the key in
+# <AGENT_SANDBOX_HOME>/.vibe/.env with mode 0600.
+# api_key_env_var = "MISTRAL_LOCAL_API_KEY"
+
+[[models]]
+name = "mistralai/Devstral-Small-2-24B-Instruct-2512"
+provider = "sf-mistral-local-server"
+alias = "sf-mistral-local"
+# Example budget only: match the actual serving limit and hardware capacity.
+# Change name if the server advertises a different model ID.
+max_context_length = 32768
+
+[[providers]]
 name = "sf-gemma4-server"
 api_base = "http://127.0.0.1:8000/v1"
 api_style = "openai"

@@ -130,7 +130,8 @@ task worktree. [Google's CLI permission rules](https://antigravity.google/docs/p
 ### Mistral and Gemma 4 via Vibe
 
 Use `vibe --model sf-mistral --prompt-file '{prompt_file}' --output text --auto-approve`
-for a hosted Mistral role, or choose `sf-gemma4` for a served Gemma 4 model.
+for a hosted Mistral role, `sf-mistral-local` for self-hosted Devstral Small 2,
+or `sf-gemma4` for a served Gemma 4 model.
 The model aliases, endpoints and context limits live in the dedicated agent
 home's `.vibe/config.toml`; credentials use its private `.vibe/.env` file.
 Factory fixes Vibe 3.2.8's keyring-disable switch; requalify before CLI upgrades.

@@ -1,6 +1,6 @@
 # Mistral and Gemma 4 through Vibe
 
-Startup Factory runs Mistral models and self-hosted Gemma 4 using the
+Startup Factory runs hosted or self-hosted Mistral models and self-hosted Gemma 4 using the
 [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/install-setup) coding CLI.
 Vibe supplies file, shell and tool execution; Factory supplies the team roles,
 review rules and task lifecycle. This integration uses existing command templates
@@ -43,8 +43,9 @@ bash .agents/skills/startup-factory/bin/launch-team.sh config-value AGENT_SANDBO
 
 Merge the nonsecret [example presets](../config/vibe.config.example.toml) into
 `<AGENT_SANDBOX_HOME>/.vibe/config.toml`. Provision the `.vibe` directory with
-mode `0700`. Set the exact hosted model ID, served Gemma 4 ID, endpoint and
-context limits for your deployment. `sf-mistral` and `sf-gemma4` are local aliases;
+mode `0700`. Set the exact hosted or served model IDs, endpoints and
+context limits for your deployment. `sf-mistral`, `sf-mistral-local` and
+`sf-gemma4` are local aliases;
 models available to your account/server may differ from the examples.
 
 For hosted Mistral, run:
@@ -64,6 +65,39 @@ under this pinned configuration. Neither `VIBE_HOME` nor
 `VIBE_TEST_DISABLE_KEYRING` may be inherited through the environment allowlist.
 The fixed switch is CLI behavior, not an OS access-control boundary: enforced
 isolation still requires the protected runner.
+
+## Use an open Mistral model on your server
+
+The `sf-mistral-local` preset selects
+[Devstral Small 2](https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512)
+through `http://127.0.0.1:8080/v1`, using Vibe's generic OpenAI-compatible provider.
+[Mistral's serving guide](https://docs.mistral.ai/vibe/code/cli/offline-models)
+uses `--tool-call-parser mistral` to parse tool calls and
+`--enable-auto-tool-choice` to let the model request them. For a reviewed vLLM
+installation with the weights and sufficient hardware, an example is:
+
+```bash
+vllm serve mistralai/Devstral-Small-2-24B-Instruct-2512 \
+  --host 127.0.0.1 --port 8080 \
+  --tool-call-parser mistral --enable-auto-tool-choice \
+  --max-model-len 32768
+```
+
+The `32768` context budget is an example, not a hardware guarantee. Match
+`max_context_length` to the actual server limit. Set the preset's `name` to the
+exact served model ID if it differs, including when using vLLM's
+`--served-model-name`. Select the alias for a role or task profile:
+
+```text
+BACKEND_CMD="vibe --model sf-mistral-local --prompt-file '{prompt_file}' --output text --auto-approve"
+```
+
+Keep the endpoint on a private network reachable by the native executor.
+Loopback means that executor's host or network namespace; for a remote server,
+replace `api_base` with its private address. If authentication is required,
+uncomment `api_key_env_var = "MISTRAL_LOCAL_API_KEY"` in the provider and store
+the key in `<AGENT_SANDBOX_HOME>/.vibe/.env` with mode `0600`. An unauthenticated
+local server needs no hosted Mistral key or hosted login.
 
 ## Use Gemma 4 or mix models by role
 
@@ -121,7 +155,7 @@ agent environment. It requires the exact token and exit zero. Missing keys,
 unavailable aliases, server failures, extra output and timeouts fail visibly.
 Vibe nonzero exits, including unfinished runs, remain failures.
 
-Before relying on either model for delivery, run a disposable assignment which
+Before relying on any selected model for delivery, run a disposable assignment which
 reads a fixture, edits a file and executes its test. Record Vibe version, exact
 model ID, server version, configured context, redacted final output, exit code,
 tool results and resulting diff. A doctor pass proves startup/authentication;

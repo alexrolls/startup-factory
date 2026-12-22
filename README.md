@@ -161,7 +161,7 @@ copied from another laptop.
 
 ### Mistral and Gemma 4
 
-Use Mistral Vibe for hosted Mistral or a self-hosted Gemma 4 model through an
+Use Mistral Vibe for hosted or self-hosted Mistral and self-hosted Gemma 4 through an
 OpenAI-compatible endpoint. Install with `--agent mistral-vibe`, configure a
 model alias per role or task profile, then run `login vibe` and the team doctor.
 This support uses native/protected runners. Follow the
@@ -775,8 +775,8 @@ Read the full contracts before enabling unattended or production operation:
 ## What's new in 0.6.2
 
 Mistral Vibe is available as an installation target and discovered CLI, with
-dedicated-home setup and authentication diagnostics. Run hosted Mistral and
-served Gemma 4 aliases through existing role and task-profile commands.
+dedicated-home setup and authentication diagnostics. Run hosted or self-hosted
+Mistral and served Gemma 4 aliases through existing role and task-profile commands.
 See the [configuration and qualification guide](reference/mistral-gemma.md).
 
 ## What's new in 0.6.1
