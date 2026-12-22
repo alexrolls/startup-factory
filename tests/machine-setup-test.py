@@ -212,7 +212,7 @@ class MachineSetupTest(unittest.TestCase):
             self.provision()
         vibe = self.cli("vibe", self.project)
         with self.assertRaisesRegex(setup.MachineSetupError, "disjoint"):
-            self.provision(caller_path=str(vibe.parent))
+            self.provision(caller_path=str(vibe.parent) + ":/usr/bin:/bin")
         self.assertEqual(self.team.read_bytes(), before)
         self.assert_unprovisioned()
 
