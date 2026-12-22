@@ -24,7 +24,9 @@ uvx startup-factory@latest install --agent mistral-vibe
 `--agent vibe` is an alias for `mistral-vibe`. Both install the complete skill
 at `.agents/skills/startup-factory/`, which Vibe can discover in a trusted
 project. The alias selects the installation path, not an inference model.
-For a source checkout, use its own `bin/`, `config/` and `reference/` paths.
+These aliases require Startup Factory 0.6.2 or newer. Before that release is
+published, use this source checkout's own `bin/`, `config/` and `reference/`
+paths rather than installing the older package with `@latest`.
 
 In the installed `config/team.config.md`, set `TEAM_DEFAULT_CMD` to:
 
