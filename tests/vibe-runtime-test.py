@@ -42,6 +42,7 @@ assert args[0] == "--model" and args[2] == "--prompt-file", args
 assert args[4:] == ["--output", "text", "--auto-approve"], args
 model, prompt = args[1], pathlib.Path(args[3])
 home = pathlib.Path(os.environ["HOME"])
+assert os.environ.get("VIBE_TEST_DISABLE_KEYRING") == "1", "Vibe must not access the account keyring"
 trace = {"model": model, "prompt": str(prompt), "environment": dict(os.environ)}
 with (home / "trace.jsonl").open("a") as output:
     output.write(json.dumps(trace) + "\\n")
@@ -91,6 +92,7 @@ PUBLICATION_AUTHORITY_ENABLED=false
             input="set -euo pipefail\n" + definitions + body,
             env={"PATH": "/usr/bin:/bin", "HOME": str(self.operator), "LANG": "C",
                  "VIBE_HOME": str(self.operator / ".vibe"), "MISTRAL_API_KEY": "ambient-fixture-credential",
+                 "VIBE_TEST_DISABLE_KEYRING": "0",
                  "OPENAI_API_KEY": "ambient-other-credential", "ANTHROPIC_API_KEY": "ambient-third-credential"},
             text=True, capture_output=True, timeout=15,
         )
@@ -117,6 +119,7 @@ PUBLICATION_AUTHORITY_ENABLED=false
             self.assertEqual(trace["prompt"], str(self.prompt))
             self.assertEqual(trace["environment"]["HOME"], str(self.agent))
             self.assertEqual(trace["environment"]["AWS_EC2_METADATA_DISABLED"], "true")
+            self.assertEqual(trace["environment"]["VIBE_TEST_DISABLE_KEYRING"], "1")
             for name in ("VIBE_HOME", "MISTRAL_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
                 self.assertNotIn(name, trace["environment"])
         self.assertEqual(list(self.operator.iterdir()), [])
@@ -161,11 +164,18 @@ done
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([trace["model"] for trace in self.traces()], ["sf-mistral", "sf-gemma4", "sf-mistral"])
         self.assertTrue(all(trace["environment"]["STARTUP_FACTORY_EXECUTION_KIND"] == "task" for trace in self.traces()))
+        self.assertTrue(all(trace["environment"]["VIBE_TEST_DISABLE_KEYRING"] == "1" for trace in self.traces()))
 
     def test_vibe_home_cannot_be_inherited_through_allowlist(self) -> None:
         result = self.shell("prepare_agent_env backend team feature full-stack doctor - 0\n", AGENT_ENV_ALLOWLIST="PATH VIBE_HOME")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("VIBE_HOME", result.stderr)
+
+    def test_keyring_disable_cannot_be_overridden_through_allowlist(self) -> None:
+        result = self.shell("prepare_agent_env backend team feature full-stack doctor - 0\n",
+                            AGENT_ENV_ALLOWLIST="PATH VIBE_TEST_DISABLE_KEYRING")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("VIBE_TEST_DISABLE_KEYRING", result.stderr)
 
 
 if __name__ == "__main__":

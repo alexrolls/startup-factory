@@ -43,7 +43,8 @@ class MachineLoginTest(unittest.TestCase):
             input="set -euo pipefail\n" + definitions + "\n" + body,
             env={"PATH": "/usr/bin:/bin", "HOME": str(self.account), "USER": "untrusted-user",
                  "ANTHROPIC_API_KEY": "secret-must-not-pass", "OPENAI_API_KEY": "also-secret",
-                 "MISTRAL_API_KEY": "vibe-fixture-credential", "VIBE_HOME": str(self.account / ".vibe")},
+                 "MISTRAL_API_KEY": "vibe-fixture-credential", "VIBE_HOME": str(self.account / ".vibe"),
+                 "VIBE_TEST_DISABLE_KEYRING": "0"},
             text=True, capture_output=True, check=False,
         )
 
@@ -110,6 +111,7 @@ AGENT_SANDBOX_HOME_PATH={shlex.quote(str(self.agent))}
         self.assertNotIn("OPENAI_API_KEY", environment)
         self.assertNotIn("MISTRAL_API_KEY", environment)
         self.assertNotIn("VIBE_HOME", environment)
+        self.assertEqual(environment["VIBE_TEST_DISABLE_KEYRING"], "1")
 
     def login_harness(self, cli: str, enforced: bool, backend: str = "") -> subprocess.CompletedProcess[str]:
         # Exercise the production shell function with a fixed fixture CLI; the
@@ -356,6 +358,7 @@ esac
             vibe.write_text("#!" + sys.executable + "\n" + '''import os, pathlib, sys
 home = pathlib.Path(os.environ["HOME"])
 assert not any(name in os.environ for name in ("VIBE_HOME", "MISTRAL_API_KEY", "OPENAI_API_KEY"))
+assert os.environ.get("VIBE_TEST_DISABLE_KEYRING") == "1", "Vibe must not access the account keyring"
 assert not (home / "Library/Keychains").exists()
 state = home / ".vibe"
 credential = state / ".env"
@@ -376,6 +379,7 @@ print(pathlib.Path(args[3]).read_text().splitlines()[-1])
             subprocess.run(["git", "init", "-q", str(project)], check=True)
             environment = {"PATH": str(binaries) + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
                            "HOME": str(operator), "VIBE_HOME": str(operator / ".vibe"),
+                           "VIBE_TEST_DISABLE_KEYRING": "0",
                            "MISTRAL_API_KEY": "ambient-fixture-credential", "OPENAI_API_KEY": "other-fixture-credential"}
 
             def run(script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
