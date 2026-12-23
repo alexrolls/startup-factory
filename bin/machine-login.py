@@ -85,7 +85,7 @@ def prepare_macos_keychains(home: Path, account_home: Path, share: bool, cli: st
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", required=True)
-    parser.add_argument("--cli", choices=("claude", "codex", "agy"), required=True)
+    parser.add_argument("--cli", choices=("claude", "codex", "agy", "vibe"), required=True)
     parser.add_argument("--executable", required=True)
     parser.add_argument("--interpreter")
     parser.add_argument("--share-macos-keychain", action="store_true")

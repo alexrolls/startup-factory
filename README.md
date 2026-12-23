@@ -17,7 +17,7 @@ When I started building [ExecMatchAI](https://www.execmatch.ai/) with more than 
 
 **Startup Factory is my answer.** It turns your product board into the operating system for an AI engineering team. A Product Manager turns intent into executable work. A Principal Architect designs the solution. A Sceptical Principal Architect tries to break it. Builders implement isolated slices. Independent reviewers judge exact packages. A deterministic integrator verifies and merges. Production delivery stays behind explicit policy, current evidence, and human approval.
 
-And you are not locked into one AI model. Mix Claude, Codex, Gemini, DeepSeek, or other agents across different roles — using different models to challenge each other, reduce correlated bias, and bring different perspectives to the same problem.
+And you are not locked into one AI model. Mix Claude, Codex, Gemini, Mistral, Gemma 4, DeepSeek, or other agents across different roles — using different models to challenge each other, reduce correlated bias, and bring different perspectives to the same problem.
 
 This is the system I use for real startup delivery. I am sharing it as open source because builders should not have to choose between AI speed and engineering discipline.
 
@@ -59,7 +59,7 @@ Scaling agent teams with security and speed in mind? [Explore First Factory Pro]
 | **A founder or CTO who still ships** | Turn product intent into structured execution without becoming the dispatcher for every AI coding session. |
 | **A solo builder who wants a team, not a blank prompt** | Add product, architecture, implementation, QA, security, and review roles around the agent you already use. |
 | **A technical lead adopting coding agents** | Separate design, implementation, review, integration, and release authority instead of trusting one long agent loop. |
-| **An AI-first engineering team** | Mix Claude, Codex, Gemini, Aider, DeepSeek Harness, or another file-reading CLI by role while keeping one shared workflow. |
+| **An AI-first engineering team** | Mix Claude, Codex, Gemini, Mistral Vibe (including served Gemma 4), Aider, DeepSeek Harness, or another file-reading CLI by role while keeping one shared workflow. |
 | **A team already living in a product board** | Keep scope, progress, findings, approvals, blockers, and delivery state where product decisions already happen. |
 
 Use your coding agent directly for a one-line fix. Startup Factory earns its keep when work crosses roles, branches, reviews, trackers, or production. See [Meet the team](#meet-the-team) for the roles it adds.
@@ -96,7 +96,7 @@ uvx startup-factory@latest verify --agent codex
 ```
 
 The skill is installed into `.agents/skills/startup-factory/`. Other supported
-values are `aider` and `deepseek-harness`.
+values are `aider`, `deepseek-harness`, `mistral-vibe` and its alias `vibe`.
 
 #### Option C: Ask Claude Code to install it for you
 
@@ -158,6 +158,16 @@ agent home. On macOS, Claude keychain sharing requires an explicit opt-in;
 read the [machine setup guide](reference/machine-setup.md) before choosing it.
 The guide also covers installing through an AI agent and existing config paths
 copied from another laptop.
+
+### Mistral and Gemma 4
+
+Use Mistral Vibe for hosted or self-hosted Mistral and self-hosted Gemma 4 through an
+OpenAI-compatible endpoint. Install with `--agent mistral-vibe`, configure a
+model alias per role or task profile, complete any required authentication,
+and run the team doctor.
+This support uses native/protected runners. Follow the
+[Mistral and Gemma 4 guide](reference/mistral-gemma.md) for dedicated credentials,
+nonsecret presets, tool permissions and live model qualification.
 
 ### Safe updates
 
@@ -762,6 +772,13 @@ Read the full contracts before enabling unattended or production operation:
 - [`reference/automation.md`](reference/automation.md)
 - [`reference/deployment.md`](reference/deployment.md)
 - [`reference/orchestration.md`](reference/orchestration.md)
+
+## What's new in 0.6.2
+
+Mistral Vibe is available as an installation target and discovered CLI, with
+dedicated-home setup and authentication diagnostics. Run hosted or self-hosted
+Mistral and served Gemma 4 aliases through existing role and task-profile commands.
+See the [configuration and qualification guide](reference/mistral-gemma.md).
 
 ## What's new in 0.6.1
 

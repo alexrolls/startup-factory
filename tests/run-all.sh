@@ -78,6 +78,7 @@ TEST_INVENTORY=(
   "python|tests/authority-bootstrap-test.py|smoke|core"
   "python|tests/machine-setup-test.py|smoke|core"
   "python|tests/machine-login-test.py|smoke|core"
+  "python|tests/vibe-runtime-test.py|smoke|core"
   "python|tests/config-values-test.py|smoke|core"
   "python|tests/authority-config-test.py|smoke|core"
   "python|tests/beta-readiness-test.py|smoke|core"

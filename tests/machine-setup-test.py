@@ -186,6 +186,36 @@ class MachineSetupTest(unittest.TestCase):
         self.assertEqual(value_for(values, "BACKEND_CMD"), f"{agy} --model gemini-pro-orchestrator-neon {{prompt_file}}")
         self.assertFalse(self.provision().config_changed)
 
+    def test_pins_vibe_role_and_task_aliases_without_executing_configuration(self):
+        directory = self.root / "Vibe CLI files"
+        directory.mkdir(mode=0o700)
+        vibe = self.cli("vibe", directory)
+        marker = self.root / "must-not-run"
+        mistral = f'''vibe --model sf-mistral --prompt-file '{{prompt_file}}' --output text --auto-approve "$(touch '{marker}')"'''
+        gemma = f"{setup.shlex.quote(str(vibe))} --model sf-gemma4 --prompt-file '{{prompt_file}}' --output text --auto-approve"
+        self.team.write_text(self.original + f"BACKEND_CMD={setup._encode(mistral)}\nTASK_STRONG_CMD={setup._encode(gemma)}\n")
+        result = self.provision(caller_path=f"{directory}:/usr/bin:/bin")
+        self.assertEqual(value_for(self.values(), "VIBE_CLI_PATH"), str(vibe))
+        self.assertEqual(value_for(self.values(), "BACKEND_CMD"), setup.shlex.quote(str(vibe)) + mistral[len("vibe"):])
+        self.assertEqual(value_for(self.values(), "TASK_STRONG_CMD"), gemma)
+        self.assertEqual(result.rewritten_commands, 1)
+        self.assertFalse(marker.exists())
+        before, inode = self.team.read_bytes(), self.team.stat().st_ino
+        self.assertFalse(self.provision(caller_path="/usr/bin:/bin").config_changed)
+        self.assertEqual(self.team.read_bytes(), before)
+        self.assertEqual(self.team.stat().st_ino, inode)
+
+    def test_missing_and_unsafe_vibe_fail_before_provisioning(self):
+        self.team.write_text(self.original + 'BACKEND_CMD="vibe --model sf-mistral --prompt-file {prompt_file}"\n')
+        before = self.team.read_bytes()
+        with self.assertRaisesRegex(setup.MachineSetupError, "unavailable"):
+            self.provision()
+        vibe = self.cli("vibe", self.project)
+        with self.assertRaisesRegex(setup.MachineSetupError, "disjoint"):
+            self.provision(caller_path=str(vibe.parent) + ":/usr/bin:/bin")
+        self.assertEqual(self.team.read_bytes(), before)
+        self.assert_unprovisioned()
+
     def test_cli_symlink_keeps_stable_entrypoint_across_upgrade(self):
         target_directory = self.root / "CLI files"
         target_directory.mkdir(mode=0o700)

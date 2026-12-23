@@ -7,7 +7,7 @@
 #   launch-team.sh gate-team     <preset> <team> <featureId>     # launch only long-lived supervision/gate roles
 #   launch-team.sh preflight     <team> <featureId>              # verify adapter, workspace, UTC pin
 #   launch-team.sh doctor        [preset [team [featureId]]]    # defaults: full-stack doctor-check doctor-check
-#   launch-team.sh login         [claude|codex|agy] [--share-macos-keychain]  # authenticate inside the dedicated agent home
+#   launch-team.sh login         [claude|codex|agy|vibe] [--share-macos-keychain]  # authenticate inside the dedicated agent home
 #   launch-team.sh start         <team> <featureId> <role>...
 #   launch-team.sh start-task    <team> <featureId> <role> <taskId> [attempt] [preset]
 #   launch-team.sh relaunch      <team> <featureId> <role> [preset]
@@ -171,7 +171,7 @@ privileged_agent_env_name() {
     GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|AZURE_CLIENT_ID|AZURE_CLIENT_SECRET|AZURE_TENANT_ID|\
     ARM_CLIENT_ID|ARM_CLIENT_SECRET|ARM_TENANT_ID|ARM_SUBSCRIPTION_ID|KUBECONFIG|DOCKER_HOST|SSH_AUTH_SOCK|\
     VAULT_TOKEN|DIGITALOCEAN_ACCESS_TOKEN|CLOUDFLARE_API_TOKEN|TF_TOKEN_app_terraform_io|\
-    STARTUP_FACTORY_RELEASE_EXECUTOR|AWS_EC2_METADATA_DISABLED|STARTUP_FACTORY_*) return 0 ;;
+    STARTUP_FACTORY_RELEASE_EXECUTOR|AWS_EC2_METADATA_DISABLED|VIBE_TEST_DISABLE_KEYRING|STARTUP_FACTORY_*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -188,6 +188,8 @@ validate_agent_env_allowlist() {
     seen="$seen$name "
     [ "$name" != HOME ] \
       || die "AGENT_ENV_ALLOWLIST may not inherit ambient HOME; configure AGENT_SANDBOX_HOME instead"
+    [ "$name" != VIBE_HOME ] \
+      || die "AGENT_ENV_ALLOWLIST may not inherit ambient VIBE_HOME; Vibe state must use AGENT_SANDBOX_HOME/.vibe"
     privileged_agent_env_name "$name" && die "AGENT_ENV_ALLOWLIST may not expose privileged variable '$name' to an LLM agent"
     if [ "$tracker_writers" != "all" ] && tracker_credential_name "$name"; then
       die "AGENT_ENV_ALLOWLIST may not expose tracker credential '$name' while TRACKER_WRITERS is broker/lead"
@@ -277,6 +279,8 @@ prepare_agent_env() { # role team feature preset kind task attempt -> global AGE
   fi
   AGENT_ENV_ARGS+=(
     "AWS_EC2_METADATA_DISABLED=true"
+    # Vibe 3.2.8 otherwise accesses the account keyring independently of HOME.
+    "VIBE_TEST_DISABLE_KEYRING=1"
     "STARTUP_FACTORY_ROLE=$role"
     "STARTUP_FACTORY_TEAM=$team"
     "STARTUP_FACTORY_FEATURE_ID=$feature"
@@ -2641,13 +2645,16 @@ bounded = (output or "")[-2000:]
 if process.returncode != 0:
     print("doctor FAILED for %s: exit %s\n%s" % (label, process.returncode, bounded))
     lowered = bounded.lower()
-    if any(value in lowered for value in (
+    missing_vibe_key = "mistral_api_key" in lowered or (
+        "api key" in lowered and any(value in lowered for value in ("not set", "missing", "required", "not configured"))
+    )
+    if missing_vibe_key or any(value in lowered for value in (
         "not logged in", "not signed in", "please run /login", "authentication required",
         "run `codex login`", "run codex login", "unauthorized", "authentication failed",
     )):
         print("The agent CLI is not signed in inside AGENT_SANDBOX_HOME=%s." % (sandbox_home or "<unset>"))
         print("Sign in using the dedicated agent home; a login in your normal home does not cover it.")
-        login_cli = next((cli for cli in ("agy", "codex") if re.search(
+        login_cli = next((cli for cli in ("vibe", "agy", "codex") if re.search(
             r"(?:^|[ /])" + cli + r"(?:[ .\x22\x27]|$)", command_template)), "claude")
         print("Next: %s login %s" % (shlex.quote(launcher), login_cli))
     raise SystemExit(1)
@@ -2750,27 +2757,27 @@ doctor() { # doctor <preset> <team> <featureId>
   echo "doctor OK: $verified_commands distinct command(s) verified, covering $covered_roles enabled roster role(s), under the real agent environment"
 }
 
-login() { # login [claude|codex|agy] [--share-macos-keychain]
+login() { # login [claude|codex|agy|vibe] [--share-macos-keychain]
   [ "$(read_key AGENT_EXECUTION_BACKEND)" != docker-sandboxes ] \
     || die "Docker model credentials must be provisioned through the enrolled scoped credential broker; host CLI/keychain login is not a Docker job"
   local cli=claude selected=false share=false argument key configured executable interpreter prepared
   local -a preparation login_argv
   for argument in "$@"; do
     case "$argument" in
-      claude|codex|agy)
-        [ "$selected" = false ] || die "usage: login [claude|codex|agy] [--share-macos-keychain]"
+      claude|codex|agy|vibe)
+        [ "$selected" = false ] || die "usage: login [claude|codex|agy|vibe] [--share-macos-keychain]"
         cli="$argument"; selected=true
         ;;
       --share-macos-keychain)
         [ "$share" = false ] || die "duplicate --share-macos-keychain flag"
         share=true
         ;;
-      *) die "usage: login [claude|codex|agy] [--share-macos-keychain]" ;;
+      *) die "usage: login [claude|codex|agy|vibe] [--share-macos-keychain]" ;;
     esac
   done
   [ -n "$AGENT_SANDBOX_HOME_PATH" ] \
     || die "login requires AGENT_SANDBOX_HOME; run bin/setup-machine.sh first"
-  case "$cli" in claude) key=CLAUDE_CLI_PATH ;; codex) key=CODEX_CLI_PATH ;; agy) key=AGY_CLI_PATH ;; esac
+  case "$cli" in claude) key=CLAUDE_CLI_PATH ;; codex) key=CODEX_CLI_PATH ;; agy) key=AGY_CLI_PATH ;; vibe) key=VIBE_CLI_PATH ;; esac
   configured="$(read_key "$key")"
   interpreter="$(read_key "${key%_PATH}_INTERPRETER_PATH")"
   if [ -z "$configured" ]; then
@@ -2788,6 +2795,7 @@ login() { # login [claude|codex|agy] [--share-macos-keychain]
     claude) login_argv=("$executable" auth login) ;;
     codex) login_argv=("$executable" login) ;;
     agy) login_argv=("$executable") ;;
+    vibe) login_argv=("$executable" --setup) ;;
   esac
   [ -z "$interpreter" ] || login_argv=("$interpreter" "${login_argv[@]}")
   prepare_agent_env login machine-setup machine-setup full-stack setup - 0

@@ -527,6 +527,8 @@ def resolve_target(
         "claude": Path(".claude/skills/startup-factory"),
         "claude-code": Path(".claude/skills/startup-factory"),
         "deepseek-harness": Path(".agents/skills/startup-factory"),
+        "mistral-vibe": Path(".agents/skills/startup-factory"),
+        "vibe": Path(".agents/skills/startup-factory"),
     }
     if normalized_agent:
         try:
